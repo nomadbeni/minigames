@@ -16,17 +16,17 @@
 /* Layout: one centered column — pixel masthead, then a card grid per shelf (games, Minecraft plans) */
 :root{
   --bg:#eaf0ee; --surface:#ffffff; --ink:#15211f; --muted:#5a6b68; --line:#cfdad7;
-  --gem:#0f8f7e; --gold:#c98a12; --grass:#4f8a2c;
+  --gem:#0f8f7e; --gem-ink:#ffffff; --gold:#c98a12; --grass:#4f8a2c;
   --display:"Pixelify Sans","Courier New",monospace;
   --body:"Nunito Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#0e1514; --surface:#16201f; --ink:#e6efec; --muted:#93a6a2; --line:#26332f;
-  --gem:#3fd2bb; --gold:#f0b441; --grass:#8cc95c; color-scheme:dark}}
+  --gem:#3fd2bb; --gem-ink:#06231f; --gold:#f0b441; --grass:#8cc95c; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0e1514; --surface:#16201f; --ink:#e6efec; --muted:#93a6a2; --line:#26332f;
-  --gem:#3fd2bb; --gold:#f0b441; --grass:#8cc95c; color-scheme:dark}
+  --gem:#3fd2bb; --gem-ink:#06231f; --gold:#f0b441; --grass:#8cc95c; color-scheme:dark}
 :root{padding-block:env(safe-area-inset-top,0px) env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.55}
@@ -71,16 +71,29 @@ h2 small{white-space:nowrap;font-family:var(--body);font-size:14px;color:var(--m
 [hidden]{display:none!important}
 .upd{position:fixed;z-index:10;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom,0px));width:min(520px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 10px 10px 16px;background:var(--ink);color:var(--bg);border-radius:12px;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 .upd button{min-height:44px;padding:8px 16px;border:0;border-radius:8px;background:var(--gem);color:#06231f;font:800 15px/1 var(--body);cursor:pointer}
+.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 .card h3{margin:0;font-size:19px;font-weight:800;line-height:1.25}
+.badge{flex:0 0 auto;display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font:700 12px/1.2 var(--body);font-variant-numeric:tabular-nums;white-space:nowrap;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.badge.score{border-color:color-mix(in srgb,var(--gold) 50%,var(--line));color:var(--gold)}
+.badge.rank{border-color:color-mix(in srgb,var(--gem) 50%,var(--line));color:var(--gem)}
 .card p{margin:0;color:var(--muted);font-size:15px;min-width:0}
 .card .go{font-weight:700;font-size:14px;color:var(--gem)}
 footer{border-top:1px solid var(--line);padding-top:20px;display:flex;flex-wrap:wrap;gap:8px 20px;color:var(--muted);font-size:14px}
 footer a{color:inherit;display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
-@media (prefers-reduced-motion:reduce){.card{transition:none}.card:hover{transform:none}}
-.search{display:flex;flex-direction:column;gap:6px;margin-bottom:-16px}
+@media (prefers-reduced-motion:reduce){.card,.chip,.rand-btn{transition:none}.card:hover{transform:none}}
+.controls{display:flex;flex-direction:column;gap:12px;margin-bottom:-16px}
+.search{display:flex;flex-direction:column;gap:6px}
 .search label{font-weight:700;font-size:15px}
 .search input{width:100%;min-height:48px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:16px/1.3 var(--body)}
 .search input:focus-visible{outline:2px solid var(--gem);outline-offset:2px}
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.chip,.rand-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font:700 14px/1 var(--body);cursor:pointer;transition:border-color .15s ease,background-color .15s ease,color .15s ease}
+.chip:hover{border-color:var(--gem);color:var(--gem)}
+.chip[aria-pressed="true"]{background:var(--gem);border-color:var(--gem);color:var(--gem-ink)}
+.rand-btn{border-color:color-mix(in srgb,var(--gold) 65%,var(--line));color:var(--gold);margin-left:auto}
+.rand-btn:hover:not(:disabled){border-color:var(--gold);background:color-mix(in srgb,var(--gold) 12%,var(--surface))}
+.rand-btn:disabled{opacity:.45;cursor:not-allowed}
+@media (max-width:600px){.rand-btn{margin-left:0}}
 .nomatch{color:var(--muted);margin:0}
 </style>
 </head>
@@ -103,9 +116,20 @@ footer a{color:inherit;display:inline-flex;align-items:center;justify-content:ce
     <p class="lede" data-i18n="lede">Böngészőben futó játékok és Minecraft építési tervek. Nincs telepítés, nincs regisztráció: koppints egyre, és már indul is, telefonon és gépen egyaránt. Egyszer megnyitva internet nélkül is működik.</p>
   </header>
 
-  <div class="search" role="search">
-    <label for="q" data-i18n="search">Keresés</label>
-    <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Név vagy leírás, például: zombi, vár, logikai">
+  <div class="controls">
+    <div class="search" role="search">
+      <label for="q" data-i18n="search">Keresés</label>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Név vagy leírás, például: zombi, vár, logikai">
+    </div>
+    <div class="filters" id="filters" role="group" aria-label="Kategóriák">
+      <button type="button" class="chip" data-cat="all" aria-pressed="true" data-i18n="catAll">Összes</button>
+      <button type="button" class="chip" data-cat="akcio" aria-pressed="false" data-i18n="catAkcio">Akció</button>
+      <button type="button" class="chip" data-cat="logikai" aria-pressed="false" data-i18n="catLogikai">Logikai</button>
+      <button type="button" class="chip" data-cat="olvaso" aria-pressed="false" data-i18n="catOlvaso">Olvasós</button>
+      <button type="button" class="chip" data-cat="retro" aria-pressed="false" data-i18n="catRetro">Retró</button>
+      <button type="button" class="chip" data-cat="minecraft" aria-pressed="false" data-i18n="catMinecraft">Minecraft</button>
+      <button type="button" class="rand-btn" id="randBtn" data-i18n="randBtn">🎲 Véletlen játék</button>
+    </div>
   </div>
 
   <main id="shelves"></main>
@@ -484,14 +508,16 @@ const T={
       jatek:"Játékok",minecraft:"Minecraft építési tervek",other:"Egyéb",play:"Indítás →",open:"Megnyitás →",count:n=>n+" db",
       fav:"Kedvencek",favCount:n=>n+" / 10",favEmpty:"Még nincs kedvenc. Koppints a ☆ Kedvenc gombra egy játék alján, és ide kerül, abban a sorrendben, ahogy csillagozod. Legfeljebb 10 fér el.",
       star:"Kedvenc",starOn:"Kedvenc",add:t=>t+" hozzáadása a kedvencekhez",remove:t=>t+" törlése a kedvencek közül",full:"Tele van a 10 hely. Előbb vegyél ki egy kedvencet.",
-      upd:"Új változat érhető el.",updBtn:"Frissítés",search:"Keresés",searchPh:"Név vagy leírás, például: zombi, vár, logikai",recent:"Folytatás",none:"Nincs ilyen játék. Próbálj egy másik szót!",found:n=>n+" találat"},
+      upd:"Új változat érhető el.",updBtn:"Frissítés",search:"Keresés",searchPh:"Név vagy leírás, például: zombi, vár, logikai",recent:"Folytatás",none:"Nincs ilyen játék. Próbálj egy másik szót!",found:n=>n+" találat",
+      catLabel:"Kategóriák",catAll:"Összes",catAkcio:"Akció",catLogikai:"Logikai",catOlvaso:"Olvasós",catRetro:"Retró",catMinecraft:"Minecraft",randBtn:"🎲 Véletlen játék"},
   en:{title:"Game Shelf",lede:"Games and Minecraft build plans that run in your browser. Nothing to install, no sign-up: tap one and it starts, on phone or desktop. Once opened, it works offline too.",
       gh:"Source on GitHub",license:"Free to use under the MIT License.",licenseLink:"License",mc:"Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.",
       ai:"All code, games and text in this repository were created entirely by AI (Claude, Anthropic) and reviewed by another AI.",
       jatek:"Games",minecraft:"Minecraft build plans",other:"Other",play:"Play →",open:"Open →",count:n=>n===1?"1 item":n+" items",
       fav:"Favourites",favCount:n=>n+" / 10",favEmpty:"No favourites yet. Tap ☆ Favourite at the bottom of a game and it lands here, in the order you star them. Up to 10.",
       star:"Favourite",starOn:"Favourite",add:t=>"Add "+t+" to favourites",remove:t=>"Remove "+t+" from favourites",full:"All 10 spots are taken. Remove a favourite first.",
-      upd:"A new version is ready.",updBtn:"Update",search:"Search",searchPh:"Name or description, e.g. zombie, castle, puzzle",recent:"Continue",none:"No game like that. Try another word!",found:n=>n===1?"1 match":n+" matches"}
+      upd:"A new version is ready.",updBtn:"Update",search:"Search",searchPh:"Name or description, e.g. zombie, castle, puzzle",recent:"Continue",none:"No game like that. Try another word!",found:n=>n===1?"1 match":n+" matches",
+      catLabel:"Categories",catAll:"All",catAkcio:"Action",catLogikai:"Puzzle",catOlvaso:"Reading",catRetro:"Retro",catMinecraft:"Minecraft",randBtn:"🎲 Random game"}
 };
 const games=JSON.parse(document.getElementById('games-data').textContent||'[]');
 const order=['jatek','minecraft'];
@@ -538,17 +564,100 @@ function remember(slug){
   try{localStorage.setItem(RECENT_KEY,JSON.stringify(recent))}catch(e){}
 }
 
-// Search: accent- and case-insensitive, in both languages, over names and descriptions.
+// Search & category filter: accent- and case-insensitive, in both languages, over names and descriptions.
+const CAT_TAGS={
+  olvaso:new Set(['betu-csata','betubanya','bringa-futam','bringa-muhely','bunyo','csapda','horda','kalandor','kertvedo','kocka-kert']),
+  logikai:new Set(['dobozmester','duplazo','gyemantbanya','kincsvadasz','mahjong','nyilak','pasziansz']),
+  retro:new Set(['bombasz','e-utveszto','falbonto','flipper','kigyo','kokori-kaland','kozapor','tankorseg','urflotta']),
+  akcio:new Set(['betu-csata','bombasz','bringa-futam','bunyo','csapda','falbonto','flipper','horda','kardvihar','kertvedo','kigyo','kokori-kaland','kozapor','pici-gyumolcsvago','szarnycsapas','szigetrepulo','tankorseg','teglatoro','urflotta'])
+};
+let activeCat='all';
+function matchesCat(g){
+  if(activeCat==='all')return true;
+  if(activeCat==='minecraft')return g.category==='minecraft';
+  return !!(CAT_TAGS[activeCat]&&CAT_TAGS[activeCat].has(g.slug));
+}
 const fold=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const hay=Object.fromEntries(games.map(g=>[g.slug,fold([g.title,g.title_en,g.desc,g.desc_en].join(' '))]));
 let query='';
-function matches(g){const q=fold(query).trim();return !q||q.split(/\s+/).every(w=>hay[g.slug].includes(w))}
+function matchesQuery(g){const q=fold(query).trim();return !q||q.split(/\s+/).every(w=>hay[g.slug].includes(w))}
+function matches(g){return matchesCat(g)&&matchesQuery(g)}
+function randPool(){return games.filter(g=>matches(g)&&(activeCat==='minecraft'||g.category!=='minecraft'))}
+
+// Local record & reading rank badges (read-only from localStorage, never writes to game keys).
+const OLVASO_XP=new Set(['betu-csata','bringa-futam','bringa-muhely','bunyo','csapda','horda','kalandor','kertvedo','kocka-kert']);
+const RANKS=[[0,'Bronz','Bronze'],[120,'Ezüst','Silver'],[350,'Arany','Gold'],[800,'Platina','Platinum'],[1600,'Gyémánt','Diamond'],[3000,'Mester','Master'],[5000,'Legenda','Legend']];
+const NUM_BEST={falbonto:'falbonto-best',flipper:'flipper-best','e-utveszto':'e-utveszto-best',kozapor:'kozapor-best',urflotta:'urflotta-best'};
+const OBJ_SCORE={bombasz:'bombasz-best',kardvihar:'kardvihar-best',szigetrepulo:'szigetrepulo-best'};
+const MAP_MAX={duplazo:'duplazo-best',kigyo:'kigyo-best',szarnycsapas:'szarnycsapas-best'};
+function lsRaw(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsJson(k){try{const s=localStorage.getItem(k);return s==null?null:JSON.parse(s)}catch(e){return null}}
+function posInt(v,hi=1e9){const n=Number(v);return Number.isFinite(n)&&n>0&&n<=hi?Math.floor(n):0}
+function fmtSec(s){const m=Math.floor(s/60),r=Math.floor(s%60);return m+':'+(r<10?'0':'')+r}
+function getBadge(slug,lang){
+  if(OLVASO_XP.has(slug)){
+    const xp=posInt(lsJson('olvaso:xp'),1e7);
+    if(xp>0){
+      let r=RANKS[0];
+      for(let i=1;i<RANKS.length;i++)if(xp>=RANKS[i][0])r=RANKS[i];
+      return {text:'◆ '+(lang==='en'?r[2]:r[1]),kind:'rank'};
+    }
+    return null;
+  }
+  if(slug==='betubanya'){const d=lsJson('betubanya_v1');const xp=d&&typeof d==='object'?posInt(d.xp,1e7):0;return xp?{text:'★ '+xp+' XP',kind:'rank'}:null}
+  if(slug==='kincsvadasz'){const xp=posInt(lsRaw('kv-xp'),1e7);return xp?{text:'★ '+xp+' XP',kind:'rank'}:null}
+  if(NUM_BEST[slug]){const n=posInt(lsRaw(NUM_BEST[slug]));return n?{text:'🏆 '+n,kind:'score'}:null}
+  if(OBJ_SCORE[slug]){const d=lsJson(OBJ_SCORE[slug]);const n=d&&typeof d==='object'?posInt(d.score):0;return n?{text:'🏆 '+n,kind:'score'}:null}
+  if(MAP_MAX[slug]){
+    const d=lsJson(MAP_MAX[slug]);
+    if(d&&typeof d==='object'&&!Array.isArray(d)){
+      let mx=0;for(const v of Object.values(d))mx=Math.max(mx,posInt(v));
+      return mx?{text:'🏆 '+mx,kind:'score'}:null;
+    }
+    return null;
+  }
+  if(slug==='teglatoro'){
+    let mx=0;for(const k of ['tegla-best-easy','tegla-best-normal','tegla-best-hard','tegla-best'])mx=Math.max(mx,posInt(lsRaw(k)));
+    return mx>1?{text:'🏆 '+mx,kind:'score'}:null;
+  }
+  if(slug==='tankorseg'){const d=lsJson('tankorseg:save');const n=d&&typeof d==='object'?posInt(d.best):0;return n?{text:'🏆 '+n,kind:'score'}:null}
+  if(slug==='kokori-kaland'){
+    const d=lsJson('kokori-kaland:save');
+    if(d&&Array.isArray(d.best)){let mx=0;for(const v of d.best)mx=Math.max(mx,posInt(v));return mx?{text:'🏆 '+mx,kind:'score'}:null}
+    return null;
+  }
+  if(slug==='dobozmester'){
+    const d=lsJson('dobozmester:save');
+    if(d&&Array.isArray(d.best)){const c=d.best.filter(v=>posInt(v,99999)>0).length;return c?{text:'✓ '+c+'/44',kind:'score'}:null}
+    return null;
+  }
+  if(slug==='nyilak'){
+    const d=lsJson('nyilak-prog');
+    const n=d&&typeof d==='object'?posInt(d.max,1e5):0;
+    return n>1?{text:'✓ '+(n-1),kind:'score'}:null;
+  }
+  if(slug==='gyemantbanya'){
+    let mn=0;for(const k of ['gyb-best-easy','gyb-best-medium','gyb-best-hard']){const n=posInt(lsRaw(k),86400);if(n&&(!mn||n<mn))mn=n}
+    return mn?{text:'⏱ '+fmtSec(mn),kind:'score'}:null;
+  }
+  if(slug==='pasziansz'){
+    const d=lsJson('pasziansz:save');
+    if(d&&d.stats&&typeof d.stats==='object'){
+      let w=0;for(const s of Object.values(d.stats))if(s&&typeof s==='object')w+=posInt(s.w,1e6);
+      return w?{text:'🏆 '+w,kind:'score'}:null;
+    }
+    return null;
+  }
+  if(slug==='pici-gyumolcsvago'){const d=lsJson('pici-gyumolcsvago-save');const n=d&&typeof d==='object'?posInt(d.total):0;return n?{text:'🏆 '+n,kind:'score'}:null}
+  return null;
+}
+
 const STAR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.7 6.3.9-4.55 4.43 1.07 6.27L12 17.13 6.38 20.1l1.07-6.27L2.9 9.4l6.3-.9z"/></svg>';
 
 function card(g,t,lang,rank){
-  const name=lang==='en'?g.title_en:g.title, on=favs.includes(g.slug);
+  const name=lang==='en'?g.title_en:g.title, on=favs.includes(g.slug), badge=getBadge(g.slug,lang);
   return `<div class="card">${rank?`<span class="rank" aria-hidden="true">${rank}</span>`:''}<a href="${esc(g.slug)}/index.html">${g.cover===true?`<img class="cover" src="assets/covers/${esc(g.slug)}.webp" alt="" width="400" height="240" loading="lazy" decoding="async">`:tile(g.slug,g.category)}</a>`+
-    `<h3>${esc(name)}</h3><p>${esc(lang==='en'?g.desc_en:g.desc)}</p>`+
+    `<div class="card-head"><h3>${esc(name)}</h3>${badge?`<span class="badge ${badge.kind}">${esc(badge.text)}</span>`:''}</div><p>${esc(lang==='en'?g.desc_en:g.desc)}</p>`+
     `<div class="foot"><span class="go">${g.category==='minecraft'?t.open:t.play}</span>`+
     `<button type="button" class="star" data-slug="${esc(g.slug)}" aria-pressed="${on}" aria-label="${esc(on?t.remove(name):t.add(name))}">${STAR}<span>${t.star}</span></button></div></div>`;
 }
@@ -559,7 +668,10 @@ function render(lang,focusSlug,focusFav){
   document.title=lang==='en'?'Nomadbeni Game Shelf':'Nomadbeni Játéktár';
   document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=t[el.dataset.i18n]});
   document.getElementById('q').placeholder=t.searchPh;
+  document.getElementById('filters').setAttribute('aria-label',t.catLabel);
   document.querySelectorAll('.lang button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.lang===lang));
+  document.querySelectorAll('.chip').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cat===activeCat)));
+  document.getElementById('randBtn').disabled=randPool().length===0;
   const bySlug=Object.fromEntries(games.map(g=>[g.slug,g]));
   const favList=favs.map(s=>bySlug[s]);
   const favHtml=`<section class="fav" id="kedvencek"><h2>★ ${esc(t.fav)} <small>${t.favCount(favs.length)}</small></h2>`+
@@ -570,8 +682,9 @@ function render(lang,focusSlug,focusFav){
   const recentHtml=recentList.length?`<section class="recent"><h2>▶ ${esc(t.recent)}</h2><div class="grid">${recentList.map(g=>card(g,t,lang,0)).join('')}</div></section>`:'';
   const cats=[...new Set(games.map(g=>g.category))].sort((a,b)=>(order.indexOf(a)+99)%99-(order.indexOf(b)+99)%99||a.localeCompare(b));
   const total=games.filter(matches).length;
-  const status=query.trim()?`<p class="nomatch" role="status">${esc(total?t.found(total):t.none)}</p>`:'';
-  document.getElementById('shelves').innerHTML=status+(query.trim()?'':favHtml)+recentHtml+cats.map(cat=>{
+  const filtered=!!query.trim()||activeCat!=='all';
+  const status=filtered?`<p class="nomatch" role="status">${esc(total?t.found(total):t.none)}</p>`:'';
+  document.getElementById('shelves').innerHTML=status+(filtered?'':favHtml)+recentHtml+cats.map(cat=>{
     const list=games.filter(g=>g.category===cat&&matches(g));
     if(!list.length)return '';
     return `<section><h2>${esc(t[cat]||t.other)} <small>${t.count(list.length)}</small></h2><div class="grid">`+
@@ -603,6 +716,18 @@ if(!T[lang])lang='en';
 document.querySelectorAll('.lang button').forEach(b=>b.addEventListener('click',()=>{
   lang=b.dataset.lang;try{localStorage.setItem('games-lang',lang)}catch(e){}render(lang);
 }));
+document.getElementById('filters').addEventListener('click',e=>{
+  const c=e.target.closest('.chip');
+  if(c){activeCat=c.dataset.cat;render(lang);return}
+  const r=e.target.closest('#randBtn');
+  if(r){
+    const pool=randPool();
+    if(!pool.length)return;
+    const pick=pool[Math.floor(Math.random()*pool.length)];
+    remember(pick.slug);
+    location.href=pick.slug+'/index.html';
+  }
+});
 const q=document.getElementById('q');
 q.addEventListener('input',()=>{query=q.value.slice(0,60);render(lang)});
 render(lang);

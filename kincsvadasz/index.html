@@ -86,12 +86,13 @@ h1{
 .cell img{position:absolute;pointer-events:none;image-rendering:pixelated}
 .cell .gem{left:14%;top:18%;width:72%;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
 .cell .x{left:30%;top:30%;width:40%;opacity:.9}
-.cell .gem.pop{animation:pop .4s ease-out}
+.cell .gem.pop{animation:pop .4s ease-out,gleam .55s ease-out}
 .cell .gem.ghost{opacity:.55}
 .cell.bad::after{content:"";position:absolute;inset:0;background:rgba(232,59,59,.65);animation:flash .6s forwards;pointer-events:none}
 .cell.bad{animation:shake .35s}
 .float{position:absolute;left:50%;top:10%;transform:translateX(-50%);font-family:var(--pixel);font-size:9px;color:var(--gold);text-shadow:2px 2px 0 var(--ink);white-space:nowrap;pointer-events:none;animation:rise .9s forwards;z-index:2}
 .board.won .gem{animation:bounce .5s steps(3) infinite alternate}
+.fx-layer{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:25;image-rendering:pixelated}
 .menu{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .cmd{
   font-family:var(--pixel);font-size:11px;color:var(--fg);cursor:pointer;text-align:left;
@@ -133,6 +134,7 @@ h1{
 .levelup{font-family:var(--pixel);font-size:12px;color:var(--xp);animation:blink .6s steps(2) 4}
 .loading{font-family:var(--pixel);font-size:12px;padding:8px}
 @keyframes pop{0%{transform:scale(.2)}70%{transform:scale(1.2)}100%{transform:scale(1)}}
+@keyframes gleam{0%{filter:drop-shadow(0 3px 0 rgba(0,0,0,.6)) brightness(1)}35%{filter:drop-shadow(0 0 10px #ffcc3a) brightness(1.75)}100%{filter:drop-shadow(0 3px 0 rgba(0,0,0,.6)) brightness(1)}}
 @keyframes flash{0%{opacity:1}100%{opacity:0}}
 @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 @keyframes hurt{0%{transform:scale(1.5)}100%{transform:scale(1)}}
@@ -630,20 +632,132 @@ function caret(el){const c=document.createElement('span');c.className='caret';el
 
 // hang
 let actx=null;
-function sfx(kind){
+const SCALE=[0,2,4,7,9,12,14,16,19,21];
+function sfx(kind,step){
   if(!$('sound').checked)return;
   try{
     actx=actx||new (window.AudioContext||window.webkitAudioContext)();
-    const seq={gem:[[523,.06],[784,.06],[1046,.1]],bad:[[140,.2]],mark:[[440,.025]],hint:[[660,.08],[880,.08],[1320,.12]],
-      win:[[392,.12],[523,.12],[659,.12],[784,.12],[1046,.3]],lose:[[330,.2],[262,.2],[196,.35]],up:[[784,.08],[988,.08],[1175,.08],[1568,.25]]}[kind];
+    if(actx.state==='suspended'){const r=actx.resume();if(r&&r.catch)r.catch(()=>{});}
+    const mult=(kind==='gem'&&step>0)?Math.pow(2,(SCALE[Math.min(step-1,SCALE.length-1)]||0)/12):1;
+    const seq={
+      gem:[[523*mult,.055],[659*mult,.055],[784*mult,.1]],
+      bad:[[140,.2]],
+      mark:[[440,.025]],
+      hint:[[660,.08],[880,.08],[1320,.12]],
+      win:[[392,.09],[523,.09],[659,.09],[784,.12],[659,.08],[1046,.32]],
+      lose:[[330,.2],[262,.2],[196,.35]],
+      up:[[523,.07],[659,.07],[784,.07],[1046,.09],[1318,.09],[1568,.28]]
+    }[kind];
+    if(!seq)return;
     const t=actx.currentTime;let off=0;
-    for(const [f,d] of seq){
+    for(let idx=0;idx<seq.length;idx++){
+      const [f,d]=seq[idx];
       const o=actx.createOscillator(),g=actx.createGain();
-      o.type=(kind==='bad'||kind==='lose')?'sawtooth':(kind==='mark'?'triangle':'square');o.frequency.value=f;
+      o.type=(kind==='bad'||kind==='lose')?'sawtooth':(kind==='mark'?'triangle':'square');
+      o.frequency.value=f;
       g.gain.setValueAtTime(.05,t+off);g.gain.exponentialRampToValueAtTime(.0001,t+off+d);
-      o.connect(g);g.connect(actx.destination);o.start(t+off);o.stop(t+off+d+.02);off+=d;
+      o.connect(g);g.connect(actx.destination);o.start(t+off);o.stop(t+off+d+.02);
+      if(kind==='win'||kind==='up'){
+        const o2=actx.createOscillator(),g2=actx.createGain();
+        o2.type='triangle';
+        o2.frequency.value=idx===seq.length-1?f*0.5:f*0.75;
+        g2.gain.setValueAtTime(.04,t+off);g2.gain.exponentialRampToValueAtTime(.0001,t+off+d*1.15);
+        o2.connect(g2);g2.connect(actx.destination);o2.start(t+off);o2.stop(t+off+d*1.15+.02);
+      }
+      off+=d;
     }
   }catch(e){}
+}
+
+// 8-bites arany csillogás és konfetti (calm() módban kikapcsol)
+const fxCanvas=document.createElement('canvas');
+fxCanvas.className='fx-layer';
+fxCanvas.setAttribute('aria-hidden','true');
+document.body.append(fxCanvas);
+const fxCtx=fxCanvas.getContext('2d');
+let fxParts=[],fxRaf=0,fxLast=0;
+addEventListener('resize',()=>fxResize());fxResize();
+function fxResize(){
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const w=window.innerWidth,h=window.innerHeight;
+  if(fxCanvas.width!==Math.round(w*dpr)||fxCanvas.height!==Math.round(h*dpr)){
+    fxCanvas.width=Math.round(w*dpr);fxCanvas.height=Math.round(h*dpr);
+    fxCtx.setTransform(dpr,0,0,dpr,0,0);
+  }
+}
+function fxLoop(ts){
+  const dt=Math.min(.05,(ts-fxLast)/1000||.016);fxLast=ts;
+  fxResize();
+  const w=window.innerWidth,h=window.innerHeight;
+  fxCtx.clearRect(0,0,w,h);
+  let alive=0;
+  for(let i=0;i<fxParts.length;i++){
+    const p=fxParts[i];
+    p.age+=dt;if(p.age>=p.life)continue;
+    p.vy+=p.g*dt;p.vx*=p.drag;p.vy*=p.drag;
+    p.x+=p.vx*dt;p.y+=p.vy*dt;
+    const u=p.age/p.life;
+    fxCtx.globalAlpha=u<.7?1:Math.max(0,1-(u-.7)/.3);
+    fxCtx.fillStyle=p.col;
+    if(p.spark){
+      const s=Math.max(2,Math.round(p.sz*(1-u*.35)));
+      fxCtx.fillRect(Math.round(p.x-s/2),Math.round(p.y-s/2),s,s);
+      if(u<.55){
+        fxCtx.fillRect(Math.round(p.x-s*1.25),Math.round(p.y-1),Math.round(s*2.5),2);
+        fxCtx.fillRect(Math.round(p.x-1),Math.round(p.y-s*1.25),2,Math.round(s*2.5));
+      }
+    }else{
+      const wob=Math.cos(p.age*p.spin+p.ph);
+      const rw=Math.max(3,Math.round(p.sz));
+      const rh=Math.max(2,Math.round(p.sz*(.45+.55*Math.abs(wob))));
+      fxCtx.fillRect(Math.round(p.x-rw/2),Math.round(p.y-rh/2),rw,rh);
+    }
+    fxParts[alive++]=p;
+  }
+  fxParts.length=alive;
+  fxCtx.globalAlpha=1;
+  if(alive){fxRaf=requestAnimationFrame(fxLoop);}
+  else{fxRaf=0;fxCtx.clearRect(0,0,w,h);}
+}
+function fxStart(){
+  if(!fxRaf&&fxParts.length){fxLast=performance.now();fxRaf=requestAnimationFrame(fxLoop);}
+}
+function sparkleCell(el){
+  if(!el||Kepesseg.calm())return;
+  const r=el.getBoundingClientRect();
+  const cx=r.left+r.width/2,cy=r.top+r.height/2;
+  const cols=['#fff6b0','#ffcc3a','#f0a020','#ffffff'];
+  for(let k=0;k<12;k++){
+    const ang=(Math.PI*2*k/12)+(Math.random()-.5)*.35;
+    const spd=55+Math.random()*95;
+    fxParts.push({
+      x:cx+(Math.random()-.5)*r.width*.3,y:cy+(Math.random()-.5)*r.height*.3,
+      vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd-26,g:230,drag:.94,
+      sz:3+Math.random()*2.5,col:cols[k%cols.length],age:0,life:.42+Math.random()*.22,spark:true
+    });
+  }
+  fxStart();
+}
+function launchConfetti(extra){
+  if(Kepesseg.calm())return;
+  const cols=extra?['#ffcc3a','#fff6b0','#4dd25a','#ffffff','#ff9c2a']:['#ffcc3a','#fff6b0','#f0a020','#ffffff'];
+  const w=window.innerWidth,h=window.innerHeight;
+  const spawn=(n,spreadY)=>{
+    for(let k=0;k<n;k++){
+      const x=w*(.12+Math.random()*.76);
+      const y=h*(spreadY+Math.random()*.12);
+      const ang=-Math.PI/2+(Math.random()-.5)*1.4;
+      const spd=170+Math.random()*240;
+      fxParts.push({
+        x,y,vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd-40,g:420,drag:.985,
+        sz:5+Math.random()*4,col:cols[(Math.random()*cols.length)|0],
+        age:0,life:1.25+Math.random()*.75,spark:false,spin:6+Math.random()*8,ph:Math.random()*6.28
+      });
+    }
+    fxStart();
+  };
+  spawn(extra?56:38,.36);
+  if(extra)setTimeout(()=>spawn(36,.24),260);
 }
 
 function genFailed(diff,cls){
@@ -670,7 +784,7 @@ function startPuzzle(diff,pz,keep){
     gems:new Array(n*n).fill(0),marks:new Array(n*n).fill(0),
     lives:3,hints:DIFFS[diff].hints,mistakes:0,found:0,elapsed:0,startedAt:null,done:false
   };
-  focusIdx=0;buildBoard();updateStatus();
+  focusIdx=0;Kepesseg.wakeLock(false);buildBoard();updateStatus();
   say(`${S.place}: ${n} kincsesláda rejtőzik ezen a térképen. Minden sorban, oszlopban és tájon pontosan egy. Vigyázz a csapdákra!`);
 }
 function buildBoard(){
@@ -697,7 +811,7 @@ function renderCell(i,anim){
   gem.hidden=!S.gems[i];x.hidden=!(S.marks[i]&&!S.gems[i]);
   gem.src=S.gems[i]===2?CHEST:CHEST_OPEN;
   gem.classList.toggle('ghost',S.gems[i]===2);
-  if(anim==='pop'){gem.classList.remove('pop');void gem.offsetWidth;gem.classList.add('pop');}
+  if(anim==='pop'&&!Kepesseg.calm()){gem.classList.remove('pop');void gem.offsetWidth;gem.classList.add('pop');}
   const r=((i/S.n)|0)+1,c=i%S.n+1;
   d.setAttribute('aria-label',`${r}. sor, ${c}. oszlop, ${TERRAINS[S.blockOf[S.reg[i]]].name}`+(S.gems[i]===1?', láda':S.marks[i]?', kizárva':''));
 }
@@ -716,7 +830,7 @@ function updateStatus(prevLives){
   $('timer').textContent=fmt(elapsed());
   renderXP();
 }
-function startClock(){if(S.startedAt==null&&!S.done)S.startedAt=performance.now();}
+function startClock(){if(S.startedAt==null&&!S.done){S.startedAt=performance.now();Kepesseg.wakeLock(true);}}
 function stopClock(){if(S.startedAt!=null){S.elapsed+=performance.now()-S.startedAt;S.startedAt=null;}}
 setInterval(()=>{if(S)$('timer').textContent=fmt(elapsed());},250);
 
@@ -734,11 +848,14 @@ function tapPlace(i){
 function placeChest(i,byHint){
   S.gems[i]=1;S.marks[i]=0;S.found++;
   renderCell(i,'pop');
+  sparkleCell(cells[i]);
   if($('auto').checked)autoMark(i);
   const up=gainXP(10*DIFFS[S.diff].mult,cells[i]);
-  sfx(up?'up':(byHint?'hint':'gem'));updateStatus();
-  if(S.found===S.n){win();return;}
-  if(up)say(`Szintlépés! Most már ${levelInfo(XP).lvl}. szintű kalandor vagy.`);
+  updateStatus();
+  if(S.found===S.n){win(up);return;}
+  sfx(up?'up':(byHint?'hint':'gem'),S.found);
+  Kepesseg.haptic(up?'reward':'hit');
+  if(up){launchConfetti(true);say(`Szintlépés! Most már ${levelInfo(XP).lvl}. szintű kalandor vagy.`);}
   else say(byHint?pick(LINES.hint):(S.found===S.n-1?LINES.last[0]:pick(LINES.ok)));
 }
 function autoMark(i){
@@ -753,7 +870,7 @@ function wrong(i){
   const prev=S.lives;S.lives--;S.mistakes++;S.marks[i]=1;renderCell(i);
   const d=cells[i];d.classList.remove('bad');void d.offsetWidth;d.classList.add('bad');
   setTimeout(()=>d.classList.remove('bad'),650);
-  sfx('bad');updateStatus(prev);
+  sfx('bad');Kepesseg.haptic('hurt');updateStatus(prev);
   if(S.lives<=0)lose();else say(pick(LINES.bad));
 }
 function useHint(){
@@ -763,12 +880,12 @@ function useHint(){
   startClock();S.hints--;
   const r=pick(rows);placeChest(r*S.n+S.sol[r],true);
 }
-function win(){
-  stopClock();S.done=true;board.classList.add('won');
+function win(chestUp){
+  stopClock();S.done=true;Kepesseg.wakeLock(false);board.classList.add('won');
   const bonus=[0,50,100,200][DIFFS[S.diff].mult]-S.mistakes*10;
-  const up=gainXP(Math.max(20,bonus));
-  sfx(up?'up':'win');
+  const up=gainXP(Math.max(20,bonus))||!!chestUp;
   const key='kv-best-'+S.diff,b=lsGet(key);const rec=!b||S.elapsed<+b;if(rec)lsSet(key,String(Math.round(S.elapsed)));
+  sfx(up?'up':'win');Kepesseg.haptic('reward');launchConfetti(up||rec);
   updateStatus();
   say(`Küldetés teljesítve! A(z) ${S.place} összes kincse a tiéd.`);
   setTimeout(()=>showModal(`
@@ -781,7 +898,7 @@ function win(){
   `),800);
 }
 function lose(){
-  stopClock();S.done=true;sfx('lose');
+  stopClock();S.done=true;Kepesseg.wakeLock(false);sfx('lose');Kepesseg.haptic('over');
   for(let r=0;r<S.n;r++){const i=r*S.n+S.sol[r];if(!S.gems[i]){S.gems[i]=2;renderCell(i);}}
   updateStatus();
   say('Elájultál… A halvány ládák mutatják, hol lett volna a többi kincs.');
@@ -863,7 +980,7 @@ try{window.claude?.hot?.snapshot?.(snapshot);}catch(e){}
 function start(data){
   renderXP();
   if(data&&data.S&&data.S.n){
-    S=data.S;if(!S.done&&S.elapsed>0)S.startedAt=performance.now();
+    S=data.S;if(!S.done&&S.elapsed>0){S.startedAt=performance.now();Kepesseg.wakeLock(true);}
     buildBoard();updateStatus();setMode(data.mode||'place');
     if(S.done&&S.found===S.n)board.classList.add('won');
     say(`${S.place}: folytatjuk a kalandot.`);

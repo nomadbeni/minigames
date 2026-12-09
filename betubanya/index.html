@@ -610,6 +610,7 @@ function beep(good,small){
   if(!S.settings.sound) return;
   try{
     AC = AC || new (window.AudioContext||window.webkitAudioContext)();
+    if(AC.state==='suspended'){const r=AC.resume();if(r&&r.catch)r.catch(()=>{});}
     const o=AC.createOscillator(), g=AC.createGain(), n=AC.currentTime;
     o.type='square';
     if(good){ o.frequency.setValueAtTime(660,n); o.frequency.setValueAtTime(880,n+.08); if(!small) o.frequency.setValueAtTime(1175,n+.16); }

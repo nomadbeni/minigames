@@ -58,6 +58,10 @@ body{background:var(--bg);color:var(--fg);font-family:var(--ui);-webkit-user-sel
 .card b{color:var(--fg)}
 .big{font-family:var(--display);font-size:48px;line-height:1;color:var(--fg)}
 .rec{display:inline-block;padding:4px 12px;border-radius:999px;background:var(--accent);color:#2a1d00;font-weight:700;font-size:14px}
+.stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+.stats-grid .sg{background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:10px;padding:8px 6px;display:flex;flex-direction:column;gap:2px}
+.stats-grid .sg b{font-family:var(--display);font-size:20px;color:var(--fg);line-height:1.1}
+.stats-grid .sg span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .btns{display:flex;flex-direction:column;gap:8px;width:100%}
 .legend{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;text-align:left;font-size:14px;color:var(--muted);width:100%}
 .legend i{font-style:normal;width:16px;height:16px;border-radius:50%;display:inline-block}
@@ -378,6 +382,7 @@ function beep(f,d=0.06,type='square',v=0.04,at=0,f2=0){
   if(!sound)return;
   try{
     actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    if(actx.state==='suspended'){const r=actx.resume();if(r&&r.catch)r.catch(()=>{});}
     const o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime+at;
     o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);
     g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(0.0001,t+d);
@@ -409,12 +414,12 @@ function newGame(from){
   Kepesseg.wakeLock(true);   // amíg tart a játék, a kijelző ne aludjon el
   G={phase:'play',wave:1,score:0,hp:5,maxhp:5,lvl:1,xp:0,P:noPerks(),
      pl:{x:W/2,y:H/2,face:-Math.PI/2,inv:1,dash:0,dashCd:0,dx:0,dy:0,atkT:0,combo:-1,comboT:0,spin:0,charge:0,kx:0,ky:0},
-     en:[],shots:[],parts:[],drops:[],slashes:[],rings:[],toSpawn:[],spawnT:0,waveT:0,banner:null,kills:0,vampK:0,shake:0,rec:false,perkQ:0};
+     en:[],shots:[],parts:[],floats:[],drops:[],slashes:[],rings:[],toSpawn:[],spawnT:0,waveT:0,banner:null,kills:0,vampK:0,shake:0,hitStop:0,comboCount:0,comboDecay:0,maxCombo:0,waveDmg:false,rec:false,perkQ:0};
   if(from){Object.assign(G,{wave:from.wave,score:from.score,hp:from.hp,maxhp:from.maxhp,lvl:from.lvl,xp:from.xp,P:from.P})}
   startWave(G.wave);hideOv();hud();
 }
 function startWave(n){
-  G.wave=n;G.en=[];G.shots=[];G.rings=[];G.drops=[];
+  G.wave=n;G.en=[];G.shots=[];G.rings=[];G.drops=[];G.waveDmg=false;
   const list=[],cnt=5+n*2,boss=n%5===0;
   for(let i=0;i<cnt;i++){
     const r=Math.random();let k='slime';
@@ -438,6 +443,24 @@ function spawn(k){
 function addParts(x,y,n,col,sp=120,life=.6){
   n=Math.ceil(n*PQ[QL]);
   for(let i=0;i<n;i++){const a=rnd(0,7),v=rnd(sp*.3,sp);G.parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,t:rnd(life*.5,life),col,s:rnd(2,4)})}
+}
+function addFloat(x,y,txt,col='#fff',big=false){
+  if(!G)return;
+  const cap=QL===2?28:QL===1?16:8;
+  while(G.floats.length>=cap)G.floats.shift();
+  const maxT=big?.85:.65;
+  G.floats.push({x:clamp(x+rnd(-6,6),24,W-24),y,txt,col,t:maxT,maxT,big});
+}
+function hitStop(sec){if(G&&!Kepesseg.calm())G.hitStop=Math.max(G.hitStop,sec)}
+function fanfare(big){
+  const notes=big?[523,659,784,1047]:[587,740,880,1175];
+  notes.forEach((f,i)=>beep(f,i===notes.length-1?.22:.1,'triangle',.045,i*.075));
+}
+function spawnConfetti(){
+  if(!G||Kepesseg.calm())return;
+  const cols=['#ffcf4a','#ff5d73','#7cc8ff','#6ee06e','#b48cff','#fff'];
+  const n=Math.ceil(42*PQ[QL]);
+  for(let i=0;i<n;i++)G.parts.push({x:rnd(20,W-20),y:rnd(-10,H*.35),vx:rnd(-55,55),vy:rnd(40,130),t:rnd(1.1,2.2),col:cols[i%cols.length],s:rnd(2.5,4.5),conf:true});
 }
 function nearest(maxD){
   let best=null,bd=maxD;
@@ -464,10 +487,15 @@ function attack(){
   for(const e of G.en){
     if(e.born>0)continue;
     const d=Math.hypot(e.x-p.x,e.y-p.y);
-    if(d<range+e.r&&(d<e.r+PR||angDiff(Math.atan2(e.y-p.y,e.x-p.x),p.face)<arc/2)){hurtEnemy(e,S.dmg*(big?2:1),big?260:160);hit=true}
+    if(d<range+e.r&&(d<e.r+PR||angDiff(Math.atan2(e.y-p.y,e.x-p.x),p.face)<arc/2)){hurtEnemy(e,S.dmg*(big?2:1),big?260:160,big);hit=true}
   }
-  beep(big?300:420,.08,'sawtooth',.03,0,big?120:200);
-  if(hit)beep(160,.06,'square',.04);
+  beep([380,440,300][p.combo],.08,'sawtooth',.03,0,big?120:200);
+  if(hit){
+    const ch=[330,440,587][p.combo];
+    beep(ch,big?.11:.07,'triangle',big?.055:.04,0,big?ch*1.35:ch*1.12);
+    if(big){beep(135,.09,'square',.045,0,70);hitStop(.03);G.shake=Math.max(G.shake,.12)}
+    Kepesseg.haptic(big?'boom':'hit');
+  }
 }
 function spinAttack(){
   if(!G||G.phase!=='play')return;
@@ -475,8 +503,10 @@ function spinAttack(){
   p.charge=0;p.spin=.5;p.inv=Math.max(p.inv,.55);
   const S=stats(),R=S.range*1.7;
   G.rings.push({x:p.x,y:p.y,r:10,max:R,t:.35,col:'124,200,255',hurts:false});
-  for(const e of G.en)if(e.born<=0&&Math.hypot(e.x-p.x,e.y-p.y)<R+e.r)hurtEnemy(e,S.dmg*3,300);
-  G.shake=.25;beep(200,.4,'sawtooth',.05,0,900);Kepesseg.haptic('hit');
+  let spinHit=false;
+  for(const e of G.en)if(e.born<=0&&Math.hypot(e.x-p.x,e.y-p.y)<R+e.r){hurtEnemy(e,S.dmg*3,300,true);spinHit=true}
+  if(spinHit)hitStop(.035);
+  G.shake=.25;beep(200,.4,'sawtooth',.05,0,900);Kepesseg.haptic('boom');
 }
 function dash(){
   if(!G||G.phase!=='play')return;
@@ -485,12 +515,16 @@ function dash(){
   const l=Math.hypot(mx,my);p.dx=mx/l;p.dy=my/l;p.dash=.2;p.inv=Math.max(p.inv,.3);p.dashCd=stats().dashCd;
   beep(700,.12,'triangle',.03,0,300);
 }
-function hurtEnemy(e,d,kb){
+function hurtEnemy(e,d,kb,crit=false){
   e.hp-=d;e.flash=.12;e.stun=e.k==='golem'?.05:.18;
   const a=Math.atan2(e.y-G.pl.y,e.x-G.pl.x),m=e.k==='golem'?.15:1;
   e.vx=Math.cos(a)*kb*m;e.vy=Math.sin(a)*kb*m;
   if(e.st==='charge'){e.st='rest';e.stT=.6}
   G.pl.charge=Math.min(1,G.pl.charge+stats().charge*(e.k==='golem'?1.5:1));
+  G.comboCount++;G.comboDecay=2.2;if(G.comboCount>G.maxCombo)G.maxCombo=G.comboCount;
+  const disp=Math.max(1,Math.round(d*10));
+  addFloat(e.x,e.y-e.r-4,crit?`KRIT! -${disp}`:`-${disp}`,crit?'#ffcf4a':'#ffffff',crit);
+  if(e.k==='golem')hitStop(crit?.035:.025);
   addParts(e.x,e.y,4,'#fff',140,.25);
   if(e.hp<=0)killEnemy(e);
 }
@@ -501,16 +535,16 @@ function killEnemy(e){
   addParts(e.x,e.y,6,K.col,90,.5);
   Kepesseg.haptic(e.k==='golem'?'boom':'hit');
   beep(e.k==='golem'?90:240,e.k==='golem'?.6:.12,'square',.04,0,e.k==='golem'?40:80);
-  if(e.k==='golem'){G.shake=.4;for(let i=0;i<3;i++)G.drops.push({x:e.x+rnd(-20,20),y:e.y+rnd(-20,20),t:12})}
+  if(e.k==='golem'){G.shake=.4;hitStop(.035);for(let i=0;i<3;i++)G.drops.push({x:e.x+rnd(-20,20),y:e.y+rnd(-20,20),t:12})}
   else if(Math.random()<(G.hp<=2?.12:.05))G.drops.push({x:e.x,y:e.y,t:9});
   const S=stats();
-  if(S.vampN&&++G.vampK>=S.vampN){G.vampK=0;if(G.hp<G.maxhp){G.hp++;G.banner={text:'+1 szív',t:.8}}}
+  if(S.vampN&&++G.vampK>=S.vampN){G.vampK=0;if(G.hp<G.maxhp){G.hp++;addFloat(G.pl.x,G.pl.y-PR-6,'+1 ❤','#ff5d73',true);G.banner={text:'+1 szív',t:.8}}}
   G.xp+=K.xp;
   while(G.xp>=xpNeed(G.lvl)){G.xp-=xpNeed(G.lvl);G.lvl++;G.perkQ++;Kepesseg.haptic('reward')}
 }
 function hurtPlayer(d,fx,fy){
   const p=G.pl;if(p.inv>0||p.dash>0||p.spin>0)return;
-  G.hp-=d;p.inv=1;G.shake=.2;
+  G.hp-=d;p.inv=1;G.shake=.2;G.waveDmg=true;G.comboCount=0;G.comboDecay=0;
   const a=Math.atan2(p.y-fy,p.x-fx);p.kx+=Math.cos(a)*220;p.ky+=Math.sin(a)*220;
   addParts(p.x,p.y,10,'#ffcf4a',120,.4);beep(140,.25,'sawtooth',.05,0,60);Kepesseg.haptic('hurt');
   if(G.hp<=0){G.hp=0;over()}
@@ -518,6 +552,7 @@ function hurtPlayer(d,fx,fy){
 function update(dt){
   if(G.banner&&(G.banner.t-=dt)<=0)G.banner=null;
   if(G.shake>0)G.shake-=dt;
+  if(G.comboDecay>0&&(G.comboDecay-=dt)<=0)G.comboCount=0;
   const p=G.pl,S=stats();
   // lovag
   if(p.atkT>0)p.atkT-=dt;if(p.comboT>0)p.comboT-=dt;if(p.inv>0)p.inv-=dt;if(p.dashCd>0)p.dashCd-=dt;if(p.spin>0)p.spin-=dt;
@@ -558,7 +593,7 @@ function update(dt){
       if(e.st==='go'){tx=ux*sp;ty=uy*sp;
         if((e.slam-=dt)<=0){e.st='wind';e.stT=.8}
         if((e.call-=dt)<=0){e.call=7;G.toSpawn.unshift('slime','slime')}}
-      else if(e.st==='wind'){if((e.stT-=dt)<=0){e.st='go';e.slam=3.4;G.rings.push({x:e.x,y:e.y,r:e.r,max:125,t:.6,col:'255,140,90',hurts:true});G.shake=.3;beep(70,.4,'sawtooth',.06,0,35)}}
+      else if(e.st==='wind'){if((e.stT-=dt)<=0){e.st='go';e.slam=3.4;G.rings.push({x:e.x,y:e.y,r:e.r,max:125,t:.6,col:'255,140,90',hurts:true});G.shake=.3;beep(70,.4,'sawtooth',.06,0,35);Kepesseg.haptic('boom')}}
     }
     e.x+=(tx+e.vx)*dt;e.y+=(ty+e.vy)*dt;const f=Math.exp(-8*dt);e.vx*=f;e.vy*=f;
     e.x=clamp(e.x,e.r,W-e.r);e.y=clamp(e.y,e.r,H-e.r);
@@ -582,25 +617,43 @@ function update(dt){
   G.rings=G.rings.filter(r=>r.t>0&&r.r<r.max+5);
   for(const s of G.slashes){s.t-=dt;s.x=p.x;s.y=p.y}
   G.slashes=G.slashes.filter(s=>s.t>0);
-  for(const q of G.parts){q.x+=q.vx*dt;q.y+=q.vy*dt;q.t-=dt;q.vx*=.93;q.vy*=.93}
+  for(const q of G.parts){q.x+=q.vx*dt;q.y+=q.vy*dt;q.t-=dt;if(q.conf){q.vy+=95*dt;q.vx*=.98}else{q.vx*=.93;q.vy*=.93}}
   G.parts=G.parts.filter(q=>q.t>0);
-  for(const h of G.drops){h.t-=dt;if(Math.hypot(h.x-p.x,h.y-p.y)<PR+10){h.t=0;if(G.hp<G.maxhp)G.hp++;else G.score+=50;beep(880,.08,'triangle',.04);beep(1175,.1,'triangle',.04,.07)}}
+  for(const f of G.floats){f.y-=(f.big?36:28)*dt;f.t-=dt}
+  G.floats=G.floats.filter(f=>f.t>0);
+  for(const h of G.drops){h.t-=dt;if(Math.hypot(h.x-p.x,h.y-p.y)<PR+10){h.t=0;if(G.hp<G.maxhp){G.hp++;addFloat(p.x,p.y-PR-6,'+1 ❤','#ff5d73',true)}else{G.score+=50;addFloat(p.x,p.y-PR-6,'+50','#ffcf4a',false)}beep(880,.08,'triangle',.04);beep(1175,.1,'triangle',.04,.07);Kepesseg.haptic('reward')}}
   G.drops=G.drops.filter(h=>h.t>0);
   if(G.phase!=='play')return;
   // szintlépés
   if(G.perkQ>0){G.perkQ--;showPerks();return}
   // hullám vége
   if(!G.toSpawn.length&&!G.en.length){
-    if(!G.waveT){G.waveT=1.6;if(G.hp<G.maxhp)G.hp++;G.banner={text:'Tiszta! +1 szív',t:1.4};beep(660,.1,'triangle',.04);beep(880,.15,'triangle',.04,.1)}
+    if(!G.waveT){
+      G.waveT=1.6;
+      const flawless=G.wave>=2&&G.wave%5!==0&&!G.waveDmg;
+      if(G.hp<G.maxhp){G.hp++;addFloat(p.x,p.y-PR-6,'+1 ❤','#ff5d73',true)}
+      if(flawless){
+        G.score+=100;
+        if(G.hp<G.maxhp)G.hp++;
+        G.banner={text:'⭐ Hibátlan hullám! +100',t:1.6};
+        addFloat(p.x,p.y-PR-22,'+100','#ffcf4a',true);
+        addParts(p.x,p.y,18,'#ffcf4a',150,.7);
+        fanfare(false);Kepesseg.haptic('reward');
+      }else{
+        G.banner={text:'Tiszta! +1 szív',t:1.4};
+        beep(660,.1,'triangle',.04);beep(880,.15,'triangle',.04,.1);
+      }
+    }
     else if((G.waveT-=dt)<=0){G.waveT=0;startWave(G.wave+1)}
   }
   hud();
 }
 function over(){
   Kepesseg.wakeLock(false);
-  G.phase='over';lsDel('kardvihar-save');Kepesseg.haptic('over');
+  G.phase='over';lsDel('kardvihar-save');
   G.rec=G.score>best.score;
   if(G.rec||G.wave>best.wave){best={score:Math.max(best.score,G.score),wave:Math.max(best.wave,G.wave)};lsSet('kardvihar-best',JSON.stringify(best))}
+  if(G.rec){spawnConfetti();fanfare(true);Kepesseg.haptic('reward')}else Kepesseg.haptic('over');
   keys.up=keys.down=keys.left=keys.right=false;joy=null;
   hud();
   setTimeout(()=>{if(G&&G.phase==='over')showOver()},700);
@@ -699,7 +752,7 @@ function heart(x,y,s,full){
 }
 function draw(){
   if(!cw)return;
-  let sx=0,sy=0;if(G&&G.shake>0&&!reduced.matches){sx=rnd(-3,3);sy=rnd(-3,3)}
+  let sx=0,sy=0;if(G&&G.shake>0&&!Kepesseg.calm()){sx=rnd(-3,3);sy=rnd(-3,3)}
   ctx.setTransform(dpr*sc,0,0,dpr*sc,dpr*sx,dpr*sy);
   ctx.fillStyle='#2d4a2a';ctx.fillRect(-5,-5,W+10,H+10);
   if(QL>0)for(const d of deco){if(d[2]==='g'){ctx.strokeStyle='#3e6339';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(d[0]-3,d[1]);ctx.lineTo(d[0]-1,d[1]-5*d[3]);ctx.moveTo(d[0]+1,d[1]);ctx.lineTo(d[0]+3,d[1]-6*d[3]);ctx.stroke()}
@@ -717,13 +770,37 @@ function draw(){
   }
   for(const s of G.shots){ctx.fillStyle='#ff6fa8';ctx.beginPath();ctx.arc(s.x,s.y,5,0,7);ctx.fill();ctx.fillStyle='#ffe0ef';ctx.beginPath();ctx.arc(s.x,s.y,2.2,0,7);ctx.fill()}
   for(const q of G.parts){ctx.globalAlpha=Math.min(1,q.t*2.5);ctx.fillStyle=q.col;
-    if(QL<2)ctx.fillRect(q.x-q.s,q.y-q.s,q.s*2,q.s*2);else{ctx.beginPath();ctx.arc(q.x,q.y,q.s,0,7);ctx.fill()}}
+    if(q.conf||QL<2)ctx.fillRect(q.x-q.s,q.y-q.s,q.s*2,q.s*(q.conf?1.3:2));else{ctx.beginPath();ctx.arc(q.x,q.y,q.s,0,7);ctx.fill()}}
   ctx.globalAlpha=1;
+  // lebegő sebzés- és gyógyulásszámok
+  if(G.floats.length){
+    ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';
+    for(const f of G.floats){
+      ctx.globalAlpha=clamp(f.t/f.maxT*1.6,0,1);
+      ctx.font=`700 ${f.big?15:12}px ${css('--ui')||'system-ui'}`;
+      ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.75)';
+      ctx.strokeText(f.txt,f.x,f.y);ctx.fillStyle=f.col;ctx.fillText(f.txt,f.x,f.y);
+    }
+    ctx.restore();
+  }
   // szívek, forgó-töltés, xp
   for(let i=0;i<G.maxhp;i++)heart(10+i*19,8,15,i<G.hp);
   const p=G.pl,bw=90;
   ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillRect(W-bw-10,10,bw,8);ctx.fillStyle=p.charge>=1?'#bfe6ff':'#7cc8ff';ctx.fillRect(W-bw-10,10,bw*p.charge,8);
   ctx.fillStyle='#e8f4ff';ctx.font='700 10px system-ui,sans-serif';ctx.textAlign='right';ctx.textBaseline='top';ctx.fillText(p.charge>=1?'FORGÓ KÉSZ!':'forgó',W-10,21);
+  if(G.comboCount>=3&&G.phase==='play'){
+    ctx.fillStyle='#ffcf4a';ctx.font='700 12px system-ui,sans-serif';ctx.textAlign='right';ctx.textBaseline='top';
+    ctx.fillText(`×${G.comboCount} KOMBÓ`,W-10,34);
+  }
+  if(G.wave>=2&&G.wave%5!==0&&!G.waveDmg&&G.phase==='play'&&!G.waveT){
+    const txt='⭐ Hibátlan hullám → +1 ❤ / +100';
+    ctx.save();ctx.font='700 11px system-ui,sans-serif';
+    const tw=ctx.measureText(txt).width+16,px=(W-tw)/2,py=32;
+    ctx.fillStyle='rgba(15,18,16,.72)';ctx.strokeStyle='rgba(255,207,74,.65)';ctx.lineWidth=1;
+    ctx.beginPath();if(ctx.roundRect)ctx.roundRect(px,py,tw,20,10);else ctx.rect(px,py,tw,20);ctx.fill();ctx.stroke();
+    ctx.fillStyle='#ffdf7a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,W/2,py+10.5);
+    ctx.restore();
+  }
   ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillRect(10,H-8,W-20,4);ctx.fillStyle='#ffcf4a';ctx.fillRect(10,H-8,(W-20)*G.xp/xpNeed(G.lvl),4);
   if(G.banner){
     ctx.globalAlpha=Math.min(1,G.banner.t*2);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -739,7 +816,15 @@ function draw(){
 function frame(t){
   requestAnimationFrame(frame);
   const dt=Math.min(.04,Math.max(0,(t-last)/1000));last=t;
-  if(G&&G.phase==='play'){QL=Kepesseg.quality(t);update(dt)}   // csak játék közben mér
+  if(G&&G.phase==='play'){
+    QL=Kepesseg.quality(t);
+    if(G.hitStop>0){G.hitStop=Math.max(0,G.hitStop-dt)}else update(dt);
+  }else if(G&&G.phase==='over'){
+    for(const q of G.parts){q.x+=q.vx*dt;q.y+=q.vy*dt;q.t-=dt;if(q.conf){q.vy+=95*dt;q.vx*=.98}else{q.vx*=.93;q.vy*=.93}}
+    G.parts=G.parts.filter(q=>q.t>0);
+    for(const f of G.floats){f.y-=(f.big?36:28)*dt;f.t-=dt}
+    G.floats=G.floats.filter(f=>f.t>0);
+  }
   draw();
 }
 
@@ -775,7 +860,12 @@ function showPerks(){
 }
 function showOver(){
   showOv(`<h2 class="bad">Elestél</h2><div class="big">${G.score.toLocaleString('hu-HU')}</div>
-  <p>pont · ${G.wave}. hullám · ${G.lvl}. szint · ${G.kills} szörny</p>${G.rec?'<span class="rec">Új rekord!</span>':`<p>Rekord: <b>${best.score.toLocaleString('hu-HU')}</b> · legjobb hullám: <b>${best.wave}</b></p>`}
+  ${G.rec?'<span class="rec">🏆 Új rekord!</span>':`<p>Rekord: <b>${best.score.toLocaleString('hu-HU')}</b> · legjobb hullám: <b>${best.wave}</b></p>`}
+  <div class="stats-grid">
+    <div class="sg"><b>${G.wave}.</b><span>Hullám</span></div>
+    <div class="sg"><b>${G.kills}</b><span>Szörny</span></div>
+    <div class="sg"><b>×${G.maxCombo}</b><span>Max kombó</span></div>
+  </div>
   <div class="btns"><button class="b hot" type="button" data-act="new">Új játék</button></div>`);
 }
 card.addEventListener('click',e=>{
@@ -788,7 +878,7 @@ card.addEventListener('click',e=>{
     const k=b.dataset.v,def=PERKS.find(p=>p[0]===k);if(!def)return;
     G.P[k]=Math.min(def[3],G.P[k]+1);
     if(k==='hp'){G.maxhp=Math.min(12,G.maxhp+1);G.hp=Math.min(G.maxhp,G.hp+1)}
-    G.phase='play';hideOv();last=performance.now();save();hud();beep(880,.08,'triangle',.04);
+    G.phase='play';Kepesseg.wakeLock(true);hideOv();last=performance.now();save();hud();beep(880,.08,'triangle',.04);Kepesseg.haptic('reward');
   }
 });
 
@@ -936,11 +1026,16 @@ if(window.__GAMES_TEST__)window.__kardvihar={get G(){return G},keys,newGame,star
     t.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:3500;background:#0b0c10;color:#fff;border:1px solid #444;border-radius:10px;padding:10px 16px;font:700 15px system-ui,sans-serif;pointer-events:none';
     t.textContent='Kontroller csatlakoztatva';document.body.appendChild(t);setTimeout(function(){t.remove()},2500);
   }
+  function releaseAll(){
+    DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
+    BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+    held.navA=false;
+  }
   function poll(){
     raf=setTimeout(poll,16); /* időzítő, nem képkocka: álló képnél is figyeli a kontrollert */
     var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
     for(var i=0;i<pads.length;i++)if(pads[i]&&pads[i].connected){gp=pads[i];break}
-    if(!gp){for(var n in held)if(held[n])held[n]=false;return}
+    if(!gp){releaseAll();return}
     note();
     var pr=function(i){var b=gp.buttons[i];return !!b&&(b.pressed||b.value>.5)};
     var ax=gp.axes[0]||0,ay=gp.axes[1]||0,dz=.25;
@@ -949,12 +1044,12 @@ if(window.__GAMES_TEST__)window.__kardvihar={get G(){return G},keys,newGame,star
     var d=dialog();
     if(d){
       DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
-      BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+      BTN.forEach(function(b){if(b[0]!==9&&held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
       var now=performance.now(),any=null;DIRS.forEach(function(x){if(dirOn[x[0]])any=x[0]});
       if(any&&now-lastNav>220){lastNav=now;nav(d,any)}else if(!any)lastNav=0;
       var a=pr(0);if(a&&!held.navA){var f=document.activeElement;if(f&&d.contains(f)&&f.click)f.click();else{var b=buttons(d),hot=d.querySelector('.hot:not(:disabled)');(hot&&visible(hot)?hot:b[0])&&(hot&&visible(hot)?hot:b[0]).click()}}
       held.navA=a;
-      if(pr(9)&&!held.Escape)set('Escape',true,'Escape');else if(!pr(9))set('Escape',false,'Escape');
+      set('b9',pr(9),'Escape','Escape');
       return;
     }
     held.navA=pr(0);
@@ -962,7 +1057,7 @@ if(window.__GAMES_TEST__)window.__kardvihar={get G(){return G},keys,newGame,star
     BTN.forEach(function(b){set('b'+b[0],pr(b[0]),b[1],b[2])});
   }
   addEventListener('gamepadconnected',function(){if(!raf)poll()});
-  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i])any=true;if(!any){clearTimeout(raf);raf=0;for(var n in held)if(held[n]&&n.indexOf('Arrow')===0)set(n,false,n)}});
+  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i]&&p[i].connected)any=true;if(!any){clearTimeout(raf);raf=0;releaseAll()}});
   try{var p0=navigator.getGamepads();for(var i=0;i<p0.length;i++)if(p0[i]){poll();break}}catch(e){}
 })();
 /* @end gamepad */
