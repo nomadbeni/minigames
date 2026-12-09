@@ -105,11 +105,13 @@ h1{
 .cell img{position:absolute;pointer-events:none;image-rendering:pixelated}
 .cell .gem{left:12%;top:16%;width:76%;filter:drop-shadow(0 3px 0 rgba(0,0,0,.55))}
 .cell .x{left:30%;top:30%;width:40%;opacity:.9}
-.cell .gem.pop{animation:pop .35s ease-out}
+.cell .gem.pop{animation:pop .35s ease-out,gleam .55s ease-out}
 .cell .gem.ghost{opacity:.5;filter:grayscale(.3)}
 .cell.bad::after{content:"";position:absolute;inset:0;background:rgba(224,65,58,.6);animation:flash .6s forwards;pointer-events:none}
 .cell.bad{animation:shake .35s}
 .board.won .gem{animation:bounce .6s ease-in-out infinite alternate}
+.fx-layer{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:25;image-rendering:pixelated}
+.rec-tag{display:inline-block;margin-top:6px;padding:3px 10px;background:rgba(242,193,78,.16);border:2px solid var(--gold);color:var(--gold);font-weight:700}
 .tools{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .toggles{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;color:var(--muted)}
 .toggle{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:44px}
@@ -129,6 +131,7 @@ h1{
 .modal .big{width:56px;margin:0 auto;image-rendering:pixelated}
 .loading{font-size:20px;padding:22px 26px}
 @keyframes pop{0%{transform:scale(.2)}70%{transform:scale(1.18)}100%{transform:scale(1)}}
+@keyframes gleam{0%{filter:drop-shadow(0 3px 0 rgba(0,0,0,.55)) brightness(1)}35%{filter:drop-shadow(0 0 10px #a3f6f0) brightness(1.75)}100%{filter:drop-shadow(0 3px 0 rgba(0,0,0,.55)) brightness(1)}}
 @keyframes flash{0%{opacity:1}100%{opacity:0}}
 @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 @keyframes hurt{0%{transform:scale(1.4)}100%{transform:scale(1)}}
@@ -580,20 +583,134 @@ function elapsed(){return S?(S.startedAt!=null&&!S.done?S.elapsed+(performance.n
 
 // hang
 let actx=null;
-function sfx(kind){
+const SCALE=[0,2,4,7,9,12,14,16,19,21];
+function sfx(kind,step){
   if(!$('sound').checked)return;
   try{
     actx=actx||new (window.AudioContext||window.webkitAudioContext)();
-    const seq={gem:[[660,.06],[990,.1]],bad:[[160,.18]],mark:[[440,.025]],hint:[[520,.06],[780,.08]],
-      win:[[523,.1],[659,.1],[784,.1],[1046,.25]],lose:[[300,.18],[220,.18],[150,.3]]}[kind];
+    if(actx.state==='suspended'){const r=actx.resume();if(r&&r.catch)r.catch(()=>{});}
+    const mult=(kind==='gem'&&step>0)?Math.pow(2,(SCALE[Math.min(step-1,SCALE.length-1)]||0)/12):1;
+    const seq={
+      gem:[[587*mult,.055],[880*mult,.11]],
+      bad:[[160,.18]],
+      mark:[[440,.025]],
+      hint:[[523,.06],[784,.09]],
+      win:[[523,.09],[659,.09],[784,.09],[1046,.14],[1318,.26]],
+      winRec:[[523,.08],[659,.08],[784,.08],[1046,.1],[1175,.09],[1318,.1],[1568,.32]],
+      lose:[[300,.18],[220,.18],[150,.3]]
+    }[kind];
+    if(!seq)return;
     const t=actx.currentTime;let off=0;
-    for(const [f,d] of seq){
+    for(let idx=0;idx<seq.length;idx++){
+      const [f,d]=seq[idx];
       const o=actx.createOscillator(),g=actx.createGain();
-      o.type=(kind==='bad'||kind==='lose')?'sawtooth':'square';o.frequency.value=f;
-      g.gain.setValueAtTime(.05,t+off);g.gain.exponentialRampToValueAtTime(.0001,t+off+d);
-      o.connect(g);g.connect(actx.destination);o.start(t+off);o.stop(t+off+d+.02);off+=d;
+      o.type=(kind==='bad'||kind==='lose')?'sawtooth':(kind==='gem'?'triangle':'square');
+      o.frequency.value=f;
+      g.gain.setValueAtTime(kind==='gem'?.075:.05,t+off);
+      g.gain.exponentialRampToValueAtTime(.0001,t+off+d);
+      o.connect(g);g.connect(actx.destination);o.start(t+off);o.stop(t+off+d+.02);
+      if(kind==='gem'||kind==='win'||kind==='winRec'){
+        const o2=actx.createOscillator(),g2=actx.createGain();
+        o2.type='sine';
+        o2.frequency.value=kind==='gem'?f*2:(idx===seq.length-1?f*0.5:f*1.5);
+        g2.gain.setValueAtTime(kind==='gem'?.03:.025,t+off);
+        g2.gain.exponentialRampToValueAtTime(.0001,t+off+d*1.15);
+        o2.connect(g2);g2.connect(actx.destination);o2.start(t+off);o2.stop(t+off+d*1.15+.02);
+      }
+      off+=d;
     }
   }catch(e){}
+}
+
+// pixel csillogás és konfetti (calm() módban kikapcsol)
+const fxCanvas=document.createElement('canvas');
+fxCanvas.className='fx-layer';
+fxCanvas.setAttribute('aria-hidden','true');
+document.body.append(fxCanvas);
+const fxCtx=fxCanvas.getContext('2d');
+let fxParts=[],fxRaf=0,fxLast=0;
+addEventListener('resize',()=>fxResize());fxResize();
+function fxResize(){
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const w=window.innerWidth,h=window.innerHeight;
+  if(fxCanvas.width!==Math.round(w*dpr)||fxCanvas.height!==Math.round(h*dpr)){
+    fxCanvas.width=Math.round(w*dpr);fxCanvas.height=Math.round(h*dpr);
+    fxCtx.setTransform(dpr,0,0,dpr,0,0);
+  }
+}
+function fxLoop(ts){
+  const dt=Math.min(.05,(ts-fxLast)/1000||.016);fxLast=ts;
+  fxResize();
+  const w=window.innerWidth,h=window.innerHeight;
+  fxCtx.clearRect(0,0,w,h);
+  let alive=0;
+  for(let i=0;i<fxParts.length;i++){
+    const p=fxParts[i];
+    p.age+=dt;if(p.age>=p.life)continue;
+    p.vy+=p.g*dt;p.vx*=p.drag;p.vy*=p.drag;
+    p.x+=p.vx*dt;p.y+=p.vy*dt;
+    const u=p.age/p.life;
+    fxCtx.globalAlpha=u<.7?1:Math.max(0,1-(u-.7)/.3);
+    fxCtx.fillStyle=p.col;
+    if(p.spark){
+      const s=Math.max(2,Math.round(p.sz*(1-u*.35)));
+      fxCtx.fillRect(Math.round(p.x-s/2),Math.round(p.y-s/2),s,s);
+      if(u<.55){
+        fxCtx.fillRect(Math.round(p.x-s*1.25),Math.round(p.y-1),Math.round(s*2.5),2);
+        fxCtx.fillRect(Math.round(p.x-1),Math.round(p.y-s*1.25),2,Math.round(s*2.5));
+      }
+    }else{
+      const wob=Math.cos(p.age*p.spin+p.ph);
+      const rw=Math.max(3,Math.round(p.sz));
+      const rh=Math.max(2,Math.round(p.sz*(.45+.55*Math.abs(wob))));
+      fxCtx.fillRect(Math.round(p.x-rw/2),Math.round(p.y-rh/2),rw,rh);
+    }
+    fxParts[alive++]=p;
+  }
+  fxParts.length=alive;
+  fxCtx.globalAlpha=1;
+  if(alive){fxRaf=requestAnimationFrame(fxLoop);}
+  else{fxRaf=0;fxCtx.clearRect(0,0,w,h);}
+}
+function fxStart(){
+  if(!fxRaf&&fxParts.length){fxLast=performance.now();fxRaf=requestAnimationFrame(fxLoop);}
+}
+function sparkleCell(el){
+  if(!el||Kepesseg.calm())return;
+  const r=el.getBoundingClientRect();
+  const cx=r.left+r.width/2,cy=r.top+r.height/2;
+  const cols=['#f2fffe','#a3f6f0','#53e3d8','#f2c14e'];
+  for(let k=0;k<11;k++){
+    const ang=(Math.PI*2*k/11)+(Math.random()-.5)*.35;
+    const spd=55+Math.random()*95;
+    fxParts.push({
+      x:cx+(Math.random()-.5)*r.width*.3,y:cy+(Math.random()-.5)*r.height*.3,
+      vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd-24,g:220,drag:.94,
+      sz:3+Math.random()*2.5,col:cols[k%cols.length],age:0,life:.42+Math.random()*.22,spark:true
+    });
+  }
+  fxStart();
+}
+function launchConfetti(extra){
+  if(Kepesseg.calm())return;
+  const cols=['#53e3d8','#a3f6f0','#f2c14e','#73c34e','#f2fffe'];
+  const w=window.innerWidth,h=window.innerHeight;
+  const spawn=(n,spreadY)=>{
+    for(let k=0;k<n;k++){
+      const x=w*(.12+Math.random()*.76);
+      const y=h*(spreadY+Math.random()*.12);
+      const ang=-Math.PI/2+(Math.random()-.5)*1.4;
+      const spd=170+Math.random()*240;
+      fxParts.push({
+        x,y,vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd-40,g:420,drag:.985,
+        sz:5+Math.random()*4,col:cols[(Math.random()*cols.length)|0],
+        age:0,life:1.25+Math.random()*.75,spark:false,spin:6+Math.random()*8,ph:Math.random()*6.28
+      });
+    }
+    fxStart();
+  };
+  spawn(extra?56:36,.36);
+  if(extra)setTimeout(()=>spawn(36,.24),260);
 }
 
 function genFailed(diff,cls){
@@ -621,6 +738,7 @@ function startPuzzle(diff,pz,blockOf){
     lives:3,hints:DIFFS[diff].hints,mistakes:0,found:0,elapsed:0,startedAt:null,done:false
   };
   focusIdx=0;
+  Kepesseg.wakeLock(false);
   buildBoard();updateStatus();
 }
 function buildBoard(){
@@ -649,7 +767,7 @@ function renderCell(i,anim){
   const gem=d.children[0],x=d.children[1];
   gem.hidden=!S.gems[i];x.hidden=!(S.marks[i]&&!S.gems[i]);
   gem.classList.toggle('ghost',S.gems[i]===2);
-  if(anim==='pop'){gem.classList.remove('pop');void gem.offsetWidth;gem.classList.add('pop');}
+  if(anim==='pop'&&!Kepesseg.calm()){gem.classList.remove('pop');void gem.offsetWidth;gem.classList.add('pop');}
   const r=((i/S.n)|0)+1,c=i%S.n+1;
   d.setAttribute('aria-label',`${r}. sor, ${c}. oszlop, ${BLOCKS[S.blockOf[S.reg[i]]].name}`+(S.gems[i]===1?', gyémánt':S.marks[i]?', kizárva':''));
 }
@@ -671,7 +789,7 @@ function updateStatus(prevLives){
   $('timer').textContent=fmt(elapsed());
 }
 function startClock(){
-  if(S.startedAt==null&&!S.done){S.startedAt=performance.now();}
+  if(S.startedAt==null&&!S.done){S.startedAt=performance.now();Kepesseg.wakeLock(true);}
 }
 tick=setInterval(()=>{if(S)$('timer').textContent=fmt(elapsed());},250);
 
@@ -691,9 +809,12 @@ function tapPlace(i){
 function placeGem(i,kind){
   S.gems[i]=1;S.marks[i]=0;S.found++;
   renderCell(i,'pop');
+  sparkleCell(cells[i]);
   if($('auto').checked)autoMark(i);
-  sfx(kind||'gem');updateStatus();
-  if(S.found===S.n)win();
+  updateStatus();
+  if(S.found===S.n){win();return;}
+  sfx(kind||'gem',S.found);
+  Kepesseg.haptic('hit');
 }
 function autoMark(i){
   const n=S.n,r=(i/n)|0,c=i%n,g=S.reg[i];
@@ -710,7 +831,7 @@ function wrong(i){
   S.lives--;S.mistakes++;S.marks[i]=1;renderCell(i);
   const d=cells[i];d.classList.remove('bad');void d.offsetWidth;d.classList.add('bad');
   setTimeout(()=>d.classList.remove('bad'),650);
-  sfx('bad');updateStatus(prev);
+  sfx('bad');Kepesseg.haptic('hurt');updateStatus(prev);
   if(S.lives<=0)lose();
 }
 function useHint(){
@@ -726,20 +847,21 @@ function stopClock(){
   if(S.startedAt!=null){S.elapsed+=performance.now()-S.startedAt;S.startedAt=null;}
 }
 function win(){
-  stopClock();S.done=true;board.classList.add('won');sfx('win');
+  stopClock();S.done=true;Kepesseg.wakeLock(false);board.classList.add('won');
   const key='gyb-best-'+S.diff,b=lsGet(key);
   const rec=!b||S.elapsed<+b;if(rec)lsSet(key,String(Math.round(S.elapsed)));
+  sfx(rec?'winRec':'win');Kepesseg.haptic('reward');launchConfetti(rec);
   updateStatus();
   setTimeout(()=>showModal(`
     <img class="big" src="${GEM}" alt="">
     <h2>Megvan mind!</h2>
-    <p>${DIFFS[S.diff].label} pálya ${fmt(S.elapsed)} alatt, ${S.mistakes} hibával.${rec?'<br>Új legjobb idő!':''}</p>
+    <p>${DIFFS[S.diff].label} pálya ${fmt(S.elapsed)} alatt, ${S.mistakes} hibával.${rec?'<br><span class="rec-tag">Új legjobb idő!</span>':''}</p>
     <div class="row"><button class="btn" id="mNew">Új pálya</button></div>
     <div class="row">${Object.keys(DIFFS).filter(k=>k!==S.diff).map(k=>`<button class="btn" data-go="${k}">${DIFFS[k].label}</button>`).join('')}</div>
   `),700);
 }
 function lose(){
-  stopClock();S.done=true;sfx('lose');
+  stopClock();S.done=true;Kepesseg.wakeLock(false);sfx('lose');Kepesseg.haptic('over');
   for(let r=0;r<S.n;r++){const i=r*S.n+S.sol[r];if(!S.gems[i]){S.gems[i]=2;renderCell(i);}}
   updateStatus();
   setTimeout(()=>showModal(`
@@ -837,7 +959,7 @@ function snapshot(){
 try{window.claude?.hot?.snapshot?.(snapshot);}catch(e){}
 function start(data){
   if(data&&data.S&&data.S.n){
-    S=data.S;if(!S.done&&S.elapsed>0)S.startedAt=performance.now();
+    S=data.S;if(!S.done&&S.elapsed>0){S.startedAt=performance.now();Kepesseg.wakeLock(true);}
     buildBoard();updateStatus();setMode(data.mode||'place');
     if(S.done&&S.found===S.n)board.classList.add('won');
   }else{

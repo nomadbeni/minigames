@@ -36,11 +36,16 @@
     t.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:3500;background:#0b0c10;color:#fff;border:1px solid #444;border-radius:10px;padding:10px 16px;font:700 15px system-ui,sans-serif;pointer-events:none';
     t.textContent='Kontroller csatlakoztatva';document.body.appendChild(t);setTimeout(function(){t.remove()},2500);
   }
+  function releaseAll(){
+    DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
+    BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+    held.navA=false;
+  }
   function poll(){
     raf=setTimeout(poll,16); /* időzítő, nem képkocka: álló képnél is figyeli a kontrollert */
     var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
     for(var i=0;i<pads.length;i++)if(pads[i]&&pads[i].connected){gp=pads[i];break}
-    if(!gp){for(var n in held)if(held[n])held[n]=false;return}
+    if(!gp){releaseAll();return}
     note();
     var pr=function(i){var b=gp.buttons[i];return !!b&&(b.pressed||b.value>.5)};
     var ax=gp.axes[0]||0,ay=gp.axes[1]||0,dz=.25;
@@ -49,12 +54,12 @@
     var d=dialog();
     if(d){
       DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
-      BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+      BTN.forEach(function(b){if(b[0]!==9&&held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
       var now=performance.now(),any=null;DIRS.forEach(function(x){if(dirOn[x[0]])any=x[0]});
       if(any&&now-lastNav>220){lastNav=now;nav(d,any)}else if(!any)lastNav=0;
       var a=pr(0);if(a&&!held.navA){var f=document.activeElement;if(f&&d.contains(f)&&f.click)f.click();else{var b=buttons(d),hot=d.querySelector('.hot:not(:disabled)');(hot&&visible(hot)?hot:b[0])&&(hot&&visible(hot)?hot:b[0]).click()}}
       held.navA=a;
-      if(pr(9)&&!held.Escape)set('Escape',true,'Escape');else if(!pr(9))set('Escape',false,'Escape');
+      set('b9',pr(9),'Escape','Escape');
       return;
     }
     held.navA=pr(0);
@@ -62,6 +67,6 @@
     BTN.forEach(function(b){set('b'+b[0],pr(b[0]),b[1],b[2])});
   }
   addEventListener('gamepadconnected',function(){if(!raf)poll()});
-  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i])any=true;if(!any){clearTimeout(raf);raf=0;for(var n in held)if(held[n]&&n.indexOf('Arrow')===0)set(n,false,n)}});
+  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i]&&p[i].connected)any=true;if(!any){clearTimeout(raf);raf=0;releaseAll()}});
   try{var p0=navigator.getGamepads();for(var i=0;i<p0.length;i++)if(p0[i]){poll();break}}catch(e){}
 })();

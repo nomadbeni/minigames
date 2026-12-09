@@ -388,6 +388,7 @@ const K=(()=>{
   api.beep=(f=440,d=.08,type='square',vol=.06,slide=0)=>{
     if(!api.sound)return;
     try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+      if(ac.state==='suspended'){const r=ac.resume();if(r&&r.catch)r.catch(()=>{})}
       const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
       o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);
       g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);
@@ -478,11 +479,59 @@ let save=K.store.get(SK,{done:{},deaths:{},total:0,intro:false});
 save.done=numMap(save.done,1e6);save.deaths=numMap(save.deaths,1e6);save.total=K.clampInt(save.total,0,1e7);
 for(const k of Object.keys(save.done))if(!(+k>=0&&+k<12&&Number.isInteger(+k)))delete save.done[k];
 const persist=()=>K.store.set(SK,save);
-let L=null,lvIdx=0,paused=true,last=0,raf=0;
+let L=null,lvIdx=0,paused=true,last=0,raf=0,qual=2,confetti=[];
+function addShake(amt){if(L&&!Kepesseg.calm())L.shake=Math.max(L.shake||0,amt)}
+function addPop(x,y,t,c){
+  if(!L)return;
+  if(L.pops.some(p=>p.t===t&&p.life>.65))return;
+  L.pops.push({x:Math.max(1.8,Math.min(COLS-1.8,x)),y:Math.max(1,y),t,c:c||'#fff',life:.95,max:.95});
+}
+function spawnDust(x,y,n,sx,uy){
+  if(!L||qual===0)return;
+  const cnt=Kepesseg.calm()?Math.max(1,Math.ceil(n*.35)):(qual<2?Math.ceil(n*.55):n);
+  for(let i=0;i<cnt;i++){
+    const life=.28+Math.random()*.18;
+    L.parts.push({x:x+(Math.random()-.5)*.45,y:y-.05,vx:(Math.random()-.5)*sx,vy:-(Math.random()*uy+.6),
+      life,max:life,r:.11+Math.random()*.1,c:'rgba(255,255,255,.8)',kind:'dust',grav:.15});
+  }
+}
+function spawnPoof(x,y){
+  if(!L)return;
+  L.fx.push({x,y,t:.45,poof:true});
+  if(qual===0)return;
+  const calm=Kepesseg.calm();
+  const puffs=calm?3:(qual<2?6:10),stars=calm?3:(qual<2?5:8);
+  for(let i=0;i<puffs;i++){
+    const a=Math.random()*6.28,sp=2+Math.random()*5,life=.45+Math.random()*.25;
+    L.parts.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-1.5,life,max:life,r:.22+Math.random()*.18,
+      c:i%2?'#ffffff':'#f5f2ea',kind:'poof',grav:.12});
+  }
+  const scols=['#ffd166','#ffffff','#f2a541','#7fdcff'];
+  for(let i=0;i<stars;i++){
+    const a=(i/stars)*6.28+Math.random()*.4,sp=5+Math.random()*7,life=.65+Math.random()*.2;
+    L.parts.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-3.5,life,max:life,r:.24+Math.random()*.1,
+      c:scols[i%scols.length],kind:'star',rot:Math.random()*6.28,vr:(Math.random()-.5)*14,grav:.55});
+  }
+}
+function spawnConfetti(n){
+  if(qual===0)return;
+  const cnt=Kepesseg.calm()?Math.min(18,Math.ceil(n*.3)):(qual<2?Math.ceil(n*.55):n);
+  const cols=['#f2a541','#3ddc84','#7fdcff','#ffd166','#ff6b6b','#ffffff'];
+  for(let i=0;i<cnt;i++){
+    confetti.push({x:Math.random()*W,y:-10-Math.random()*120,vx:(Math.random()-.5)*95,
+      vy:75+Math.random()*135,w:5+Math.random()*5,h:3+Math.random()*4,
+      c:cols[i%cols.length],rot:Math.random()*6.28,vr:(Math.random()-.5)*9,life:2.4+Math.random()*1.6});
+  }
+}
+function levelFanfare(grand){
+  const notes=grand?[523,659,784,1047,784,1047,1319]:[587,784,1047];
+  const step=grand?85:75;
+  notes.forEach((f,i)=>setTimeout(()=>K.beep(f,i===notes.length-1?.26:.1,i===notes.length-1?'square':'triangle',.055),i*step));
+}
 function load(i){
   lvIdx=i;BG=BGS[i%BGS.length];bgKey='';const def=LV[i];
   const t=def.m.map(r=>r.split(''));
-  L={t,door:null,alt:null,start:null,traps:[],falling:[],parts:[],fx:[],moved:false,dead:0,win:0,deaths:0,seenI:new Set(),time:0};
+  L={t,door:null,alt:null,start:null,traps:[],falling:[],parts:[],fx:[],pops:[],shake:0,flash:null,moved:false,dead:0,win:0,deaths:0,seenI:new Set(),time:0};
   for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){const c=t[y][x];
     if(c==='S'){L.start={x,y};t[y][x]='.'}
     if(c==='D'){L.door={x,y};t[y][x]='.'}
@@ -511,47 +560,51 @@ function collideX(){
   if(P.vx<0){const x=Math.floor(P.x);for(let y=y0;y<=y1;y++)if(solid(x,y)){P.x=x+1.001;P.vx=0}}
 }
 function collideY(){
-  const x0=Math.floor(P.x+.02),x1=Math.floor(P.x+P.w-.02);P.ground=false;
+  const x0=Math.floor(P.x+.02),x1=Math.floor(P.x+P.w-.02),wasGround=P.ground,preVy=P.vy;P.ground=false;
   if(P.vy>0){const y=Math.floor(P.y+P.h);for(let x=x0;x<=x1;x++)if(solid(x,y)){P.y=y-P.h;
-      if(tile(x,y)==='j'){P.vy=-SPRING;P.spring=true;K.beep(500,.15,'square',.05,700);return}
+      if(tile(x,y)==='j'){P.vy=-SPRING;P.spring=true;K.beep(500,.15,'square',.05,700);Kepesseg.haptic('tap');spawnDust(P.x+P.w/2,y,8,7.5,4.5);addPop(P.x+P.w/2,y-.6,'HOPSZ!','#7fdcff');return}
       P.vy=0;P.ground=true;if(tile(x,y)==='i')L.seenI.add(x+','+y);
       if(tile(x,y)==='c'&&!L.traps.some(t=>t.k==='c'&&t.x===x&&t.y===y))L.traps.push({k:'c',x,y,t:.28})}}
+  if(!wasGround&&P.ground&&preVy>4.5)spawnDust(P.x+P.w/2,P.y+P.h,6,6.5,2.2);
   if(P.vy<0){const y=Math.floor(P.y);for(let x=x0;x<=x1;x++)if(solid(x,y)){P.y=y+1;P.vy=0}}
 }
 function die(){
   if(L.dead||L.win)return;L.dead=.8;L.deaths++;save.total++;save.deaths[lvIdx]=(save.deaths[lvIdx]||0)+1;persist();
-  for(let i=0,n=Kepesseg.calm()?6:18;i<n;i++)L.parts.push({x:P.x+P.w/2,y:P.y+P.h/2,vx:(Math.random()-.5)*14,vy:-Math.random()*12,life:.8});
-  K.bad();$('#deaths').textContent=save.total;
+  spawnPoof(P.x+P.w/2,P.y+P.h/2);addShake(5);L.flash={c:'#ff4d5a',a:.22};
+  K.bad();Kepesseg.haptic('hurt');$('#deaths').textContent=save.total;
   const t=K.pickWord(TAUNT);$('#hint').innerHTML=K.sentence(t);$('#hsay').innerHTML=K.sayBtn(t);$('#sign').classList.add('taunt');
 }
-function restart(){if(!L)return;const d=L.deaths;load(lvIdx);L.deaths=d;closeOv();paused=false}
+function restart(){if(!L)return;const d=L.deaths;confetti=[];load(lvIdx);L.deaths=d;closeOv();paused=false;Kepesseg.wakeLock(true)}
 function update(dt){
   L.time+=dt;
-  for(const p of L.parts){p.vy+=G*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt}L.parts=L.parts.filter(p=>p.life>0);
+  for(const p of L.parts){p.vy+=G*(p.grav!=null?p.grav:1)*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;if(p.vr)p.rot+=p.vr*dt;p.life-=dt}L.parts=L.parts.filter(p=>p.life>0);
   L.fx=L.fx.filter(f=>(f.t-=dt)>0);
+  for(const p of L.pops){p.y-=dt*1.4;p.life-=dt}L.pops=L.pops.filter(p=>p.life>0);
+  if(L.shake>0)L.shake=Math.max(0,L.shake-dt*28);
+  if(L.flash){L.flash.a-=dt*1.1;if(L.flash.a<=0)L.flash=null}
   if(L.dead){L.dead-=dt;if(L.dead<=0){const d=L.deaths,tt=$('#hint').innerHTML,ts=$('#hsay').innerHTML,me=lvIdx;load(lvIdx);L.deaths=d;$('#hint').innerHTML=tt;$('#hsay').innerHTML=ts;$('#sign').classList.add('taunt');const ref=L;setTimeout(()=>{if(L===ref&&lvIdx===me&&!L.dead){$('#hint').innerHTML=K.sentence(LV[me].h);$('#hsay').innerHTML=K.sayBtn(LV[me].h);$('#sign').classList.remove('taunt')}},1300)}return}
   if(L.win){L.win-=dt;if(L.win<=0)levelDone();return}
   /* movement */
   const dir=(keys.right?1:0)-(keys.left?1:0);
   const acc=P.ground?60:38;P.vx+=(dir*RUN-P.vx)*Math.min(1,acc*dt/RUN);if(dir)P.face=dir;
   P.coyote=P.ground?.09:P.coyote-dt;P.buf-=dt;
-  if(P.buf>0&&P.coyote>0){P.vy=-JUMP;P.buf=0;P.coyote=0;K.beep(420,.06,'square',.03,200)}
+  if(P.buf>0&&P.coyote>0){P.vy=-JUMP;P.buf=0;P.coyote=0;K.beep(420,.06,'square',.03,200);Kepesseg.haptic('tap');spawnDust(P.x+P.w/2,P.y+P.h,5,5.5,2.5)}
   if(P.vy>=0)P.spring=false;if(!keys.jump&&!P.spring&&P.vy<-5)P.vy+=G*1.2*dt;
   P.vy=Math.min(P.vy+G*dt,24);
   P.x+=P.vx*dt;collideX();P.y+=P.vy*dt;collideY();
   const cx=P.x+P.w/2;
   /* traps */
   for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){const c=L.t[y][x];
-    if(c==='x'&&cx>x-.35&&cx<x+1.35&&P.y+P.h<=y+.1&&y-P.y<3){L.t[y][x]='.';L.falling.push({x,y,vy:0,k:'x',delay:0})}
-    if(c==='F'&&cx>x-.6&&cx<x+1.6&&P.y>y){L.t[y][x]='.';L.falling.push({x,y,vy:0,k:'F',delay:.15,kill:true})}
+    if(c==='x'&&cx>x-.35&&cx<x+1.35&&P.y+P.h<=y+.1&&y-P.y<3){L.t[y][x]='.';L.falling.push({x,y,vy:0,k:'x',delay:0});addShake(3);addPop(x+.5,y-.2,'HOPSZ!','#ffd166');Kepesseg.haptic('boom')}
+    if(c==='F'&&cx>x-.6&&cx<x+1.6&&P.y>y){L.t[y][x]='.';L.falling.push({x,y,vy:0,k:'F',delay:.15,kill:true});addShake(2.5);addPop(x+.5,y+1.2,'CSAPDA!','#ff5d5d')}
   }
   for(const t of L.traps){
-    if(t.k==='v'){if(!t.on&&Math.abs(cx-(t.x+.5))<1.3){t.on=true;K.beep(900,.05,'square',.04)}if(t.on)t.up=Math.min(1,t.up+dt*12)}
-    if(t.k==='c'&&t.t>0){t.t-=dt;if(t.t<=0&&L.t[t.y][t.x]==='c'){L.t[t.y][t.x]='.';L.falling.push({x:t.x,y:t.y,vy:0,k:'c',delay:0})}}
+    if(t.k==='v'){if(!t.on&&Math.abs(cx-(t.x+.5))<1.3){t.on=true;K.beep(900,.05,'square',.04);addShake(4);addPop(t.x+.5,t.y-.3,'CSAPDA!','#ff5d5d');Kepesseg.haptic('boom')}if(t.on)t.up=Math.min(1,t.up+dt*12)}
+    if(t.k==='c'&&t.t>0){t.t-=dt;if(t.t<=0&&L.t[t.y][t.x]==='c'){L.t[t.y][t.x]='.';L.falling.push({x:t.x,y:t.y,vy:0,k:'c',delay:0});addShake(2.5);addPop(t.x+.5,t.y-.2,'HOPSZ!','#ffd166')}}
   }
   for(const f of L.falling){if(f.delay>0){f.delay-=dt;continue}f.vy+=G*.9*dt;f.y+=f.vy*dt;
     if(f.kill&&!f.gone&&P.x<f.x+1&&P.x+P.w>f.x&&P.y<f.y+1&&P.y+P.h>f.y)die();
-    if(f.kill&&!f.gone&&f.vy>0&&solid(f.x,Math.floor(f.y+1))){f.gone=true;for(let i=0,n=Kepesseg.calm()?3:8;i<n;i++)L.parts.push({x:f.x+.5,y:f.y+1,vx:(Math.random()-.5)*10,vy:-Math.random()*8,life:.5,c:'#1d1d1d'})}}
+    if(f.kill&&!f.gone&&f.vy>0&&solid(f.x,Math.floor(f.y+1))){f.gone=true;addShake(6);Kepesseg.haptic('boom');for(let i=0,n=Kepesseg.calm()?3:8;i<n;i++)L.parts.push({x:f.x+.5,y:f.y+1,vx:(Math.random()-.5)*10,vy:-Math.random()*8,life:.5,max:.5,c:'#1d1d1d'})}}
   L.falling=L.falling.filter(f=>f.y<ROWS+2&&!f.gone);
   /* hazards */
   const hitSpike=(x,y,h)=>P.x<x+.8&&P.x+P.w>x+.2&&P.y+P.h>y+1-h*.6&&P.y<y+1;
@@ -560,16 +613,16 @@ function update(dt){
   if(P.y>ROWS+.5)die();
   /* door: runs away once if this level has somewhere to run */
   const D=L.door;
-  if(L.alt&&!L.moved&&Math.abs(cx-(D.x+.5))<3&&Math.abs(P.y-D.y)<2){L.moved=true;L.fx.push({x:D.x+.5,y:D.y+.5,t:.4});L.door={...L.alt};K.beep(1200,.1,'square',.04,-600)}
-  if(P.x<L.door.x+.9&&P.x+P.w>L.door.x+.1&&P.y<L.door.y+1&&P.y+P.h>L.door.y){L.win=.6;K.good()}
+  if(L.alt&&!L.moved&&Math.abs(cx-(D.x+.5))<3&&Math.abs(P.y-D.y)<2){L.moved=true;L.fx.push({x:D.x+.5,y:D.y+.5,t:.4});addPop(D.x+.5,D.y-.4,'ELFUTOTT!','#7fdcff');L.door={...L.alt};K.beep(1200,.1,'square',.04,-600);Kepesseg.haptic('tap')}
+  if(P.x<L.door.x+.9&&P.x+P.w>L.door.x+.1&&P.y<L.door.y+1&&P.y+P.h>L.door.y){L.win=.6;addPop(L.door.x+.5,L.door.y-.5,'MEGVAN!','#3ddc84');Kepesseg.haptic('reward');spawnConfetti(lvIdx===LV.length-1?60:32);levelFanfare(false)}
 }
 function levelDone(){
-  paused=true;const first=!save.done[lvIdx];save.done[lvIdx]=Math.min(save.done[lvIdx]||99,L.deaths);persist();
+  paused=true;Kepesseg.wakeLock(false);const first=!save.done[lvIdx];save.done[lvIdx]=Math.min(save.done[lvIdx]||99,L.deaths);persist();
   if(first)K.addXP(6+(L.deaths<=2?6:0));
   const next=lvIdx+1;
-  if(next>=LV.length){overlay(`<h1>KIJUTOTTÁL</h1><p>Mind a 12 pálya kész. Összesen <b>${save.total}</b> halál.</p><p style="color:var(--muted)">Próbáld meg kevesebb halállal!</p><div class="row"><button class="btn hot" id="mn">Pályák</button></div>`);$('#mn').onclick=menu;return}
+  if(next>=LV.length){spawnConfetti(90);levelFanfare(true);Kepesseg.haptic('reward');overlay(`<h1>KIJUTOTTÁL</h1><p>Mind a 12 pálya kész. Összesen <b>${save.total}</b> halál.</p><p style="color:var(--muted)">Próbáld meg kevesebb halállal!</p><div class="row"><button class="btn hot" id="mn">Pályák</button></div>`);$('#mn').onclick=menu;return}
   overlay(`<h2>PÁLYA ${lvIdx+1} · KÉSZ</h2><p>Halál ezen a pályán: <b>${L.deaths}</b>${L.deaths===0?' · elsőre!':''}</p><div class="row"><button class="btn hot" id="nx">Tovább →</button><button class="btn" id="mn">Pályák</button></div>`);
-  $('#nx').onclick=()=>{closeOv();load(next);paused=false};$('#mn').onclick=menu;
+  $('#nx').onclick=()=>{confetti=[];closeOv();load(next);paused=false;Kepesseg.wakeLock(true)};$('#mn').onclick=menu;
 }
 /* ---------- drawing ---------- */
 let TS=32,W=640,H=384,dpr=1,TOPR=0,BOTR=0,bgCache=null,bgKey='';
@@ -608,10 +661,17 @@ function buildBg(){
 }
 function block(x,y,c){ctx.fillStyle=c||INK;ctx.fillRect(x*TS,y*TS,TS+.5,TS+.5)}
 function spike(x,y,h){ctx.fillStyle=INK;const n=3,w=TS/n;for(let i=0;i<n;i++){ctx.beginPath();ctx.moveTo(x*TS+i*w,(y+1)*TS);ctx.lineTo(x*TS+i*w+w/2,(y+1)*TS-TS*.7*h);ctx.lineTo(x*TS+(i+1)*w,(y+1)*TS);ctx.fill()}}
+function drawStar(cx,cy,r,rot){
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(rot);ctx.beginPath();
+  for(let i=0;i<10;i++){const a=i*Math.PI/5,rad=i%2?r*.42:r;if(i===0)ctx.moveTo(Math.cos(a)*rad,Math.sin(a)*rad);else ctx.lineTo(Math.cos(a)*rad,Math.sin(a)*rad)}
+  ctx.closePath();ctx.fill();ctx.strokeStyle=INK;ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
+}
 function draw(){
   if(!L){ctx.fillStyle=BG;ctx.fillRect(0,0,W,H);return}
   buildBg();ctx.drawImage(bgCache,0,0,W,H);
-  ctx.save();ctx.translate(0,TOPR*TS);
+  const shx=L.shake>0&&!Kepesseg.calm()?(Math.random()-.5)*L.shake*2:0;
+  const shy=L.shake>0&&!Kepesseg.calm()?(Math.random()-.5)*L.shake*2:0;
+  ctx.save();ctx.translate(shx,TOPR*TS+shy);
   /* árnyék minden kitöltött mező alatt (a csapdás mezők alatt is, ugyanúgy) */
   ctx.fillStyle='rgba(0,0,0,.14)';
   for(let y=0;y<ROWS-1;y++)for(let x=0;x<COLS;x++){const c=L.t[y][x],b=L.t[y+1][x];
@@ -628,28 +688,70 @@ function draw(){
   for(const f of L.falling){let sx=0;if(f.delay>0&&!Kepesseg.calm())sx=(Math.random()-.5)*3;ctx.fillStyle=INK;ctx.fillRect(f.x*TS+sx,f.y*TS,TS,TS)}
   /* door */
   const D=L.door;ctx.fillStyle=INK;ctx.fillRect(D.x*TS+TS*.12,D.y*TS-TS*.3,TS*.76,TS*1.3);ctx.fillStyle=BG;ctx.fillRect(D.x*TS+TS*.24,D.y*TS-TS*.18,TS*.52,TS*1.18);ctx.fillStyle=INK;ctx.fillRect(D.x*TS+TS*.6,D.y*TS+TS*.4,TS*.08,TS*.08);
-  for(const f of L.fx){ctx.strokeStyle=INK;ctx.lineWidth=3;ctx.beginPath();ctx.arc(f.x*TS,f.y*TS,TS*(1.2-f.t*2),0,7);ctx.stroke()}
+  for(const f of L.fx){
+    ctx.save();
+    if(f.poof){ctx.globalAlpha=Math.max(0,f.t/.45);ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.setLineDash([6,5]);ctx.beginPath();ctx.arc(f.x*TS,f.y*TS,TS*(1.45-f.t*2.4),0,7);ctx.stroke();ctx.setLineDash([])}
+    else{ctx.strokeStyle=INK;ctx.lineWidth=3;ctx.beginPath();ctx.arc(f.x*TS,f.y*TS,TS*(1.2-f.t*2),0,7);ctx.stroke()}
+    ctx.restore();
+  }
   /* player */
   if(!L.dead){const px=P.x*TS,py=P.y*TS,pw=P.w*TS,ph=P.h*TS;const sq=P.ground?0:Math.min(.12,Math.abs(P.vy)*.006);
     ctx.fillStyle=INK;ctx.fillRect(px-pw*sq/2,py,pw*(1+sq),ph*(1-sq*0)) ;
     ctx.fillStyle=BG;const ex=P.face>0?pw*.55:pw*.15;ctx.fillRect(px+ex,py+ph*.25,pw*.14,ph*.18);ctx.fillRect(px+ex+pw*.2,py+ph*.25,pw*.14,ph*.18)}
-  for(const p of L.parts){ctx.fillStyle=p.c||INK;ctx.fillRect(p.x*TS-3,p.y*TS-3,6,6)}
+  /* particles: dust puffs, cartoon poof clouds, spinning stars, debris */
+  for(const p of L.parts){
+    const al=p.max?Math.max(0,Math.min(1,p.life/p.max)):1;
+    ctx.save();ctx.globalAlpha=al;ctx.fillStyle=p.c||INK;
+    if(p.kind==='star')drawStar(p.x*TS,p.y*TS,Math.max(4,p.r*TS),p.rot||0);
+    else if(p.kind==='dust'||p.kind==='poof'){ctx.beginPath();ctx.arc(p.x*TS,p.y*TS,Math.max(2.5,p.r*TS*(p.kind==='poof'?1.25-al*.3:1)),0,7);ctx.fill()}
+    else ctx.fillRect(p.x*TS-3,p.y*TS-3,6,6);
+    ctx.restore();
+  }
+  /* floating trap reaction popups */
+  if(L.pops.length){
+    const fs=Math.max(13,Math.min(22,Math.round(TS*.62)));
+    for(const p of L.pops){
+      const prog=1-p.life/p.max,sc=prog<.18?(1.22-prog*1.2):1;
+      ctx.save();ctx.globalAlpha=Math.min(1,p.life*1.6);
+      ctx.translate(p.x*TS,p.y*TS);ctx.scale(sc,sc);
+      ctx.font=`800 ${fs}px "Chakra Petch", Lexend, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.lineWidth=4;ctx.strokeStyle=INK;ctx.strokeText(p.t,0,0);
+      ctx.fillStyle=p.c;ctx.fillText(p.t,0,0);
+      ctx.restore();
+    }
+  }
   ctx.restore();
+  if(L.flash)Kepesseg.flash(ctx,W,H,L.flash.c,L.flash.a);
   if(L.win){ctx.fillStyle=`rgba(255,255,255,${.6-L.win})`;ctx.fillRect(0,0,W,H)}
+  if(confetti.length){
+    for(const p of confetti){
+      ctx.save();ctx.globalAlpha=Math.min(1,p.life);ctx.translate(p.x,p.y);ctx.rotate(p.rot);
+      ctx.fillStyle=p.c;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
+    }
+  }
 }
-function loop(now){const dt=Math.min(.033,(now-last)/1000);last=now;if(!paused&&L)update(dt);draw();raf=requestAnimationFrame(loop)}
+function loop(now){
+  const dt=Math.min(.033,(now-last)/1000);last=now;
+  qual=Kepesseg.quality(now);
+  if(!paused&&L)update(dt);
+  if(confetti.length){
+    for(const p of confetti){p.x+=p.vx*dt;p.y+=p.vy*dt;p.rot+=p.vr*dt;p.life-=dt}
+    confetti=confetti.filter(p=>p.life>0&&p.y<H+20);
+  }
+  draw();raf=requestAnimationFrame(loop);
+}
 /* ---------- menus ---------- */
 function overlay(h){$('#ovc').innerHTML=h;$('#ov').hidden=false;const b=$('#ovc').querySelector('.btn.hot');if(b)b.focus({preventScroll:true})}
 function closeOv(){$('#ov').hidden=true}
 function menu(){
-  paused=true;const unlocked=Object.keys(save.done).length;
+  paused=true;confetti=[];Kepesseg.wakeLock(false);const unlocked=Object.keys(save.done).length;
   overlay(`<h1>CSAPDA</h1><p>Csak el kell jutni az ajtóig. Könnyű, nem? Olvasd el a táblát, mielőtt elindulsz.</p>
     <div class="lv">${LV.map((l,i)=>{const d=save.done[i];return `<button data-l="${i}" class="${d!=null?'done':''}" ${i>unlocked?'disabled':''}>${i+1}<small>${d!=null?'💀 '+d:i>unlocked?'🔒':'új'}</small></button>`}).join('')}</div>
     <p class="keys">Gép: <kbd>←</kbd><kbd>→</kbd> vagy <kbd>A</kbd><kbd>D</kbd>, ugrás: <kbd>↑</kbd> <kbd>W</kbd> <kbd>Szóköz</kbd>, újra: <kbd>R</kbd>. Telefon: gombok lent.<br>Kontroller: kar mozgás, A ugrás, Start menü.</p>
     <p style="color:var(--muted)">Összes halál: <b>${save.total}</b></p>
     <div class="row"><button class="btn hot" id="go">${unlocked?'Folytatás':'Start'}</button><button class="btn" id="setB">⚙️</button></div>`);
-  $('#ovc').querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{closeOv();load(+b.dataset.l);paused=false});
-  $('#go').onclick=()=>{closeOv();load(Math.min(unlocked,LV.length-1));paused=false};
+  $('#ovc').querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{confetti=[];closeOv();load(+b.dataset.l);paused=false;Kepesseg.wakeLock(true)});
+  $('#go').onclick=()=>{confetti=[];closeOv();load(Math.min(unlocked,LV.length-1));paused=false;Kepesseg.wakeLock(true)};
   $('#setB').onclick=settings;
 }
 function settings(){
@@ -895,11 +997,16 @@ if(window.__GAMES_TEST__)window.__csapda={get L(){return L},die}; // csak a ját
     t.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:3500;background:#0b0c10;color:#fff;border:1px solid #444;border-radius:10px;padding:10px 16px;font:700 15px system-ui,sans-serif;pointer-events:none';
     t.textContent='Kontroller csatlakoztatva';document.body.appendChild(t);setTimeout(function(){t.remove()},2500);
   }
+  function releaseAll(){
+    DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
+    BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+    held.navA=false;
+  }
   function poll(){
     raf=setTimeout(poll,16); /* időzítő, nem képkocka: álló képnél is figyeli a kontrollert */
     var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
     for(var i=0;i<pads.length;i++)if(pads[i]&&pads[i].connected){gp=pads[i];break}
-    if(!gp){for(var n in held)if(held[n])held[n]=false;return}
+    if(!gp){releaseAll();return}
     note();
     var pr=function(i){var b=gp.buttons[i];return !!b&&(b.pressed||b.value>.5)};
     var ax=gp.axes[0]||0,ay=gp.axes[1]||0,dz=.25;
@@ -908,12 +1015,12 @@ if(window.__GAMES_TEST__)window.__csapda={get L(){return L},die}; // csak a ját
     var d=dialog();
     if(d){
       DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
-      BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+      BTN.forEach(function(b){if(b[0]!==9&&held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
       var now=performance.now(),any=null;DIRS.forEach(function(x){if(dirOn[x[0]])any=x[0]});
       if(any&&now-lastNav>220){lastNav=now;nav(d,any)}else if(!any)lastNav=0;
       var a=pr(0);if(a&&!held.navA){var f=document.activeElement;if(f&&d.contains(f)&&f.click)f.click();else{var b=buttons(d),hot=d.querySelector('.hot:not(:disabled)');(hot&&visible(hot)?hot:b[0])&&(hot&&visible(hot)?hot:b[0]).click()}}
       held.navA=a;
-      if(pr(9)&&!held.Escape)set('Escape',true,'Escape');else if(!pr(9))set('Escape',false,'Escape');
+      set('b9',pr(9),'Escape','Escape');
       return;
     }
     held.navA=pr(0);
@@ -921,7 +1028,7 @@ if(window.__GAMES_TEST__)window.__csapda={get L(){return L},die}; // csak a ját
     BTN.forEach(function(b){set('b'+b[0],pr(b[0]),b[1],b[2])});
   }
   addEventListener('gamepadconnected',function(){if(!raf)poll()});
-  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i])any=true;if(!any){clearTimeout(raf);raf=0;for(var n in held)if(held[n]&&n.indexOf('Arrow')===0)set(n,false,n)}});
+  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i]&&p[i].connected)any=true;if(!any){clearTimeout(raf);raf=0;releaseAll()}});
   try{var p0=navigator.getGamepads();for(var i=0;i<p0.length;i++)if(p0[i]){poll();break}}catch(e){}
 })();
 /* @end gamepad */

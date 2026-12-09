@@ -314,7 +314,9 @@ const N=18;                                   // a pálya N×N mező
 const SPD={1:[190,4],2:[140,3],3:[100,2]};    // sebesség: [kezdő lépésidő ms, gyorsulás almánként]
 const SPN={1:'Lassú',2:'Normál',3:'Gyors'};
 const GOLD_STEPS=45;                          // ennyi lépésig marad kint az aranycsillag
-let G=null,timer=0,size=0,dpr=1,actx=null,flash=0;
+const CONF_COLS=['#fbbf24','#4ade80','#ff5d73','#38bdf8','#c084fc','#fff'];
+let G=null,timer=0,size=0,dpr=1,actx=null,flash=0,qLvl=2,lastRaf=0;
+let parts=[],pops=[],eyeDx=1,eyeDy=0;
 
 // ---------- beállítás, rekord, mentés (csak localStorage) ----------
 function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
@@ -357,10 +359,15 @@ function beep(f,d=0.06,type='square',v=0.05,at=0){
   if(!sound)return;
   try{
     actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    if(actx.state==='suspended'){const r=actx.resume();if(r&&r.catch)r.catch(()=>{});}
     const o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime+at;
     o.type=type;o.frequency.setValueAtTime(f,t);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(0.0001,t+d);
     o.connect(g).connect(actx.destination);o.start(t);o.stop(t+d+0.02);
   }catch(e){}
+}
+function fanfare(){
+  beep(523,.08,'triangle',.055,0);beep(659,.08,'triangle',.055,.08);
+  beep(784,.08,'triangle',.055,.16);beep(1047,.22,'triangle',.065,.24);
 }
 function sndIcon(){
   $('sndIcon').innerHTML=sound
@@ -371,6 +378,35 @@ function sndIcon(){
 $('snd').addEventListener('click',()=>{sound=!sound;lsSet('kigyo-sound',sound?'1':'0');sndIcon();beep(660)});
 sndIcon();
 
+// ---------- részecskék, felugró pontok ----------
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function spawnPart(x,y,vx,vy,r,col,life,kind,g=0){
+  const cap=Kepesseg.calm()||qLvl<2?32:100;
+  if(parts.length>=cap)parts.shift();
+  parts.push({x,y,vx,vy,r,col,life,max:life,kind,g,rot:rnd(0,6.28),vr:rnd(-6,6)});
+}
+function burst(gx,gy,gold){
+  if(qLvl<=0)return;
+  const calm=Kepesseg.calm(),n=calm||qLvl<2?(gold?6:4):(gold?20:12);
+  const cols=gold?['#fbbf24','#fde68a','#fff']:['#ef4444','#fca5a5','#4ade80','#fff'];
+  for(let i=0;i<n;i++){
+    const a=rnd(0,6.28),sp=rnd(gold?2.2:1.6,gold?6.5:4.8);
+    spawnPart(gx+.5,gy+.5,Math.cos(a)*sp,Math.sin(a)*sp,rnd(.11,gold?.22:.18),
+      cols[i%cols.length],rnd(.32,gold?.68:.52),gold?'star':'dot',gold?3.5:2.2);
+  }
+}
+function confetti(){
+  const calm=Kepesseg.calm(),n=calm||qLvl<2?14:44;
+  for(let i=0;i<n;i++){
+    spawnPart(rnd(1,N-1),rnd(.5,N*.35),rnd(calm?-1.6:-4.5,calm?1.6:4.5),rnd(calm?-1.5:-5,calm?.5:-.5),
+      rnd(.18,.32),CONF_COLS[i%CONF_COLS.length],rnd(1.3,2.2),'conf',calm?3.2:8.5);
+  }
+}
+function addPop(gx,gy,txt,col,big){
+  if(pops.length>12)pops.shift();
+  pops.push({x:Math.max(1.8,Math.min(N-1.8,gx+.5)),y:Math.max(1.2,gy+.2),txt,col,big,life:.9,max:.9});
+}
+
 // ---------- játék ----------
 function freeCell(){
   const occ=new Set(G.s.map(p=>p.join()));if(G.food)occ.add(G.food.join());if(G.gold)occ.add(G.gold.p.join());
@@ -378,11 +414,18 @@ function freeCell(){
   return f.length?f[Math.random()*f.length|0]:null;
 }
 function newGame(){
+  Kepesseg.wakeLock(false);
   const m=N>>1;
-  G={s:[[m,m],[m-1,m],[m-2,m]],d:[1,0],q:[],food:null,gold:null,eat:0,score:0,speed,wrap,phase:'wait',rec:false};
+  G={s:[[m,m],[m-1,m],[m-2,m]],d:[1,0],q:[],food:null,gold:null,eat:0,score:0,speed,wrap,phase:'wait',rec:false,combo:0,comboUntil:0};
+  parts=[];pops=[];eyeDx=1;eyeDy=0;
   G.food=freeCell();hideOv();hud();draw();save();
 }
-function resumeSave(d){G={...d,q:[],gold:null,phase:'wait',rec:false};speed=d.speed;wrap=d.wrap;hideOv();hud();draw()}
+function resumeSave(d){
+  Kepesseg.wakeLock(false);
+  G={...d,q:[],gold:null,phase:'wait',rec:false,combo:0,comboUntil:0};
+  parts=[];pops=[];eyeDx=d.d[0];eyeDy=d.d[1];
+  speed=d.speed;wrap=d.wrap;hideOv();hud();draw();
+}
 function interval(){const [b,acc]=SPD[G.speed]||SPD[2];return Math.max(55,b-G.eat*acc)}
 function sched(){clearTimeout(timer);timer=setTimeout(step,interval())}
 function step(){
@@ -395,10 +438,32 @@ function step(){
   const body=willEat?G.s:G.s.slice(0,-1);          // a farok közben továbblép, oda szabad lépni
   if(body.some(p=>p[0]===nx[0]&&p[1]===nx[1]))return over();
   G.s.unshift(nx);let grow=false;
-  if(willEat){grow=true;G.eat++;G.score++;beep(880,0.05);G.food=freeCell();
+  if(willEat){
+    grow=true;G.eat++;
+    const now=performance.now(),winMs=Math.max(3000,interval()*26);
+    G.combo=(G.comboUntil&&now<=G.comboUntil)?G.combo+1:1;
+    G.comboUntil=now+winMs;
+    const pts=G.combo>=3?3:G.combo===2?2:1;
+    G.score+=pts;
+    const mul=Math.pow(1.08,Math.min(G.combo-1,8));
+    beep(660*mul,0.055,'square',0.048);
+    if(G.combo>=2)beep(880*mul,0.075,'triangle',0.045,0.045);
+    burst(nx[0],nx[1],false);
+    if(G.combo>=2){
+      addPop(nx[0],nx[1]-.45,`×${G.combo} KOMBO!`,'#fbbf24',true);
+      addPop(nx[0],nx[1]+.2,`+${pts}`,'#4ade80',false);
+    }else addPop(nx[0],nx[1],'+1','#eafbf1',false);
+    Kepesseg.haptic(G.combo>=3?'reward':'hit');
+    G.food=freeCell();
     if(G.eat%5===0&&!G.gold){const p=freeCell();if(p)G.gold={p,t:GOLD_STEPS}}
-    save()}
-  if(G.gold&&nx[0]===G.gold.p[0]&&nx[1]===G.gold.p[1]){grow=true;G.score+=3;G.gold=null;beep(988,0.06,'square',0.05);beep(1319,0.09,'square',0.05,0.07)}
+    save();
+  }
+  if(G.gold&&nx[0]===G.gold.p[0]&&nx[1]===G.gold.p[1]){
+    grow=true;G.score+=3;G.gold=null;
+    beep(988,0.06,'square',0.05);beep(1319,0.09,'square',0.05,0.07);
+    burst(nx[0],nx[1],true);addPop(nx[0],nx[1],'+3 ★','#fbbf24',true);
+    Kepesseg.haptic('reward');
+  }
   else if(G.gold&&--G.gold.t<=0)G.gold=null;
   if(!grow)G.s.pop();
   if(!G.food){G.score+=50;return over(true)}       // a kígyó kitöltötte a pályát
@@ -406,9 +471,12 @@ function step(){
 }
 function over(win){
   clearTimeout(timer);G.phase='over';lsDel('kigyo-save');
+  Kepesseg.wakeLock(false);
   const k=G.speed+(G.wrap?'w':'');G.rec=G.score>(best[k]||0);
   if(G.rec){best[k]=G.score;lsSet('kigyo-best',JSON.stringify(best))}
-  if(!win){beep(330,0.12,'sawtooth',0.06);beep(220,0.2,'sawtooth',0.06,0.12);flash=performance.now()}
+  if(!win){beep(330,0.12,'sawtooth',0.06);beep(220,0.2,'sawtooth',0.06,0.12);flash=performance.now();Kepesseg.haptic('boom')}
+  else Kepesseg.haptic('reward');
+  if(G.rec||win){confetti();fanfare()}
   hud();draw();
   setTimeout(()=>{if(G&&G.phase==='over')showOver(win)},win?200:650);
 }
@@ -420,8 +488,8 @@ function turn(dx,dy){
   if(G.q.length<3)G.q.push([dx,dy]);
   draw();
 }
-function start(){if(!G||G.phase!=='wait')return;G.phase='play';draw();sched()}
-function pause(){if(!G||(G.phase!=='play'&&G.phase!=='wait'))return;clearTimeout(timer);G.phase='pause';save();draw();showPause()}
+function start(){if(!G||G.phase!=='wait')return;G.phase='play';Kepesseg.wakeLock(true);draw();sched()}
+function pause(){if(!G||(G.phase!=='play'&&G.phase!=='wait'))return;clearTimeout(timer);Kepesseg.wakeLock(false);G.phase='pause';save();draw();showPause()}
 function resume(){if(!G||G.phase!=='pause')return;hideOv();G.phase='wait';draw()}
 function hud(){
   $('score').textContent=G?G.score.toLocaleString('hu-HU'):'0';
@@ -448,32 +516,75 @@ function apple(x,y,z){
   ctx.strokeStyle='#7c4a1d';ctx.lineWidth=Math.max(1.5,z*.07);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(cx,cy-z*.2);ctx.lineTo(cx+z*.04,cy-z*.36);ctx.stroke();
   ctx.fillStyle='#22c55e';ctx.beginPath();ctx.ellipse(cx+z*.15,cy-z*.32,z*.12,z*.06,-.5,0,7);ctx.fill();
 }
-function star(x,y,z,a){
-  const cx=x*z+z/2,cy=y*z+z/2;ctx.globalAlpha=a;ctx.fillStyle=css('--gold')||'#fbbf24';ctx.beginPath();
-  for(let i=0;i<10;i++){const r=i%2?z*.2:z*.44,an=-Math.PI/2+i*Math.PI/5;ctx.lineTo(cx+Math.cos(an)*r,cy+Math.sin(an)*r)}
+function star(x,y,z,a,now){
+  const cx=x*z+z/2,cy=y*z+z/2,calm=Kepesseg.calm();
+  const pulse=calm?1:1+.08*Math.sin(now*.008);
+  const glowA=a*(calm?.28:.24+.18*Math.sin(now*.008));
+  const gr=ctx.createRadialGradient(cx,cy,z*.1,cx,cy,z*.72*pulse);
+  gr.addColorStop(0,`rgba(251,191,36,${glowA.toFixed(2)})`);
+  gr.addColorStop(1,'rgba(251,191,36,0)');
+  ctx.fillStyle=gr;ctx.beginPath();ctx.arc(cx,cy,z*.72*pulse,0,7);ctx.fill();
+  ctx.save();ctx.translate(cx,cy);ctx.scale(pulse,pulse);
+  ctx.globalAlpha=a;ctx.fillStyle=css('--gold')||'#fbbf24';ctx.beginPath();
+  for(let i=0;i<10;i++){const r=i%2?z*.2:z*.44,an=-Math.PI/2+i*Math.PI/5;if(i)ctx.lineTo(Math.cos(an)*r,Math.sin(an)*r);else ctx.moveTo(Math.cos(an)*r,Math.sin(an)*r)}
   ctx.closePath();ctx.fill();ctx.globalAlpha=1;
-  ctx.fillStyle='#2a1a00';ctx.font=`700 ${z*.3}px system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('3',cx,cy+z*.03);
+  ctx.fillStyle='#2a1a00';ctx.font=`700 ${z*.3}px system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('3',0,z*.03);
+  ctx.restore();
 }
 function draw(){
   if(!size)return;
+  const now=performance.now(),calm=Kepesseg.calm();
   ctx.setTransform(dpr,0,0,dpr,0,0);const z=size/N;
   const f1=css('--f1')||'#123323',f2=css('--f2')||'#0f2c1e';
   for(let x=0;x<N;x++)for(let y=0;y<N;y++){ctx.fillStyle=(x+y)%2?f2:f1;ctx.fillRect(x*z,y*z,z+.5,z+.5)}
   if(!G){return}
   if(G.food)apple(G.food[0],G.food[1],z);
-  if(G.gold){const a=G.gold.t>12?1:Kepesseg.calm()?.6:.35+.65*((G.gold.t%2)?1:.5);star(G.gold.p[0],G.gold.p[1],z,a)}
+  if(G.gold){const a=G.gold.t>12?1:calm?.6:.35+.65*((G.gold.t%2)?1:.5);star(G.gold.p[0],G.gold.p[1],z,a,now)}
   const n=G.s.length,dead=G.phase==='over';
+  const streakOn=!dead&&G.combo>=2&&G.comboUntil>now;
+  // kombó-fény a kígyó feje körül
+  if(streakOn){
+    const h0=G.s[0],hx=h0[0]*z+z/2,hy=h0[1]*z+z/2;
+    const rem=Math.min(1,(G.comboUntil-now)/1200);
+    const pulse=calm?1:1+.1*Math.sin(now*.012);
+    const g=ctx.createRadialGradient(hx,hy,z*.15,hx,hy,z*.95*pulse);
+    g.addColorStop(0,`rgba(251,191,36,${(.48*rem).toFixed(2)})`);
+    g.addColorStop(.6,`rgba(74,222,128,${(.22*rem).toFixed(2)})`);
+    g.addColorStop(1,'rgba(74,222,128,0)');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(hx,hy,z*.95*pulse,0,7);ctx.fill();
+  }
   for(let i=n-1;i>=0;i--){
     const p=G.s[i],t=i/Math.max(1,n-1);
-    ctx.fillStyle=dead?`rgb(${150-60*t},${110-40*t},${120-40*t})`:`rgb(${74-40*t},${222-90*t},${128-60*t})`;
+    ctx.fillStyle=dead?`rgb(${150-60*t},${110-40*t},${120-40*t})`
+      :(i===0&&streakOn?'#86efac':`rgb(${74-40*t},${222-90*t},${128-60*t})`);
     const pad=i?z*.1:z*.04;rr(p[0]*z+pad,p[1]*z+pad,z-2*pad,z-2*pad,z*.3);
   }
-  // fej: szemek a haladási irányba
-  const h=G.s[0],[dx,dy]=G.d,cx=h[0]*z+z/2+dx*z*.14,cy=h[1]*z+z/2+dy*z*.14;
+  // fej: simán forduló szemek a haladási irányba
+  const h=G.s[0],len=Math.hypot(eyeDx,eyeDy)||1,dx=eyeDx/len,dy=eyeDy/len;
+  const cx=h[0]*z+z/2+dx*z*.14,cy=h[1]*z+z/2+dy*z*.14;
   for(const s of [1,-1]){const ex=cx+dy*z*.19*s,ey=cy-dx*z*.19*s;
-    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(ex,ey,z*.12,0,7);ctx.fill();
-    ctx.fillStyle='#052e16';ctx.beginPath();ctx.arc(ex+dx*z*.04,ey+dy*z*.04,z*.06,0,7);ctx.fill()}
-  if(dead&&performance.now()-flash<300)Kepesseg.flash(ctx,size,size,'#ff5d73',.25);   // csökkentett mozgásnál keret
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(ex,ey,z*.125,0,7);ctx.fill();
+    ctx.fillStyle='#052e16';ctx.beginPath();ctx.arc(ex+dx*z*.048,ey+dy*z*.048,z*.062,0,7);ctx.fill();
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(ex+dx*z*.025-z*.02,ey+dy*z*.025-z*.02,z*.022,0,7);ctx.fill()}
+  // részecskék (alma-fröccsenés, csillag-szikra, konfetti)
+  for(const p of parts){
+    const a=Math.max(0,p.life/p.max);
+    ctx.save();ctx.globalAlpha=a;ctx.translate(p.x*z,p.y*z);ctx.fillStyle=p.col;
+    if(p.kind==='conf'){ctx.rotate(p.rot);ctx.fillRect(-p.r*z*.75,-p.r*z*.45,p.r*z*1.5,p.r*z*.9)}
+    else if(p.kind==='star'){ctx.rotate(p.rot);const r=p.r*z*(.5+.5*a);ctx.fillRect(-r,-r*.32,r*2,r*.64);ctx.fillRect(-r*.32,-r,r*.64,r*2)}
+    else{ctx.beginPath();ctx.arc(0,0,p.r*z*(.4+.6*a),0,7);ctx.fill()}
+    ctx.restore();
+  }
+  // lebegő pontszövegek
+  for(const p of pops){
+    const a=Math.min(1,(p.life/p.max)*1.4);
+    ctx.save();ctx.globalAlpha=a;ctx.textAlign='center';ctx.textBaseline='middle';
+    const px=Math.max(12,Math.round(z*(p.big?.72:.58)));
+    ctx.font=`${p.big?400:700} ${px}px ${css(p.big?'--display':'--ui')||'system-ui'}`;
+    ctx.lineWidth=4;ctx.strokeStyle='#052e16';ctx.strokeText(p.txt,p.x*z,p.y*z);
+    ctx.fillStyle=p.col;ctx.fillText(p.txt,p.x*z,p.y*z);ctx.restore();
+  }
+  if(dead&&now-flash<300)Kepesseg.flash(ctx,size,size,'#ff5d73',.25);   // csökkentett mozgásnál keret
   if(G.phase==='wait'){
     ctx.fillStyle='rgba(4,12,8,.55)';ctx.fillRect(0,size*.64,size,size*.24);
     ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -481,6 +592,29 @@ function draw(){
     ctx.font=`600 ${Math.max(13,size/28)}px ${css('--ui')||'system-ui'}`;
     ctx.fillText(matchMedia('(pointer:coarse)').matches?'Húzd az ujjad vagy nyomj egy nyilat':'Nyomj egy irányt (nyíl, WASD)',size/2,size*.815);
   }
+}
+function frame(t){
+  requestAnimationFrame(frame);
+  qLvl=Kepesseg.quality(t);
+  const dt=Math.min(.05,Math.max(0,(t-lastRaf)/1000));lastRaf=t;
+  if(!G)return;
+  const calm=Kepesseg.calm();
+  const k=calm?1:Math.min(1,dt*18);
+  const prevEx=eyeDx,prevEy=eyeDy;
+  eyeDx+=(G.d[0]-eyeDx)*k;eyeDy+=(G.d[1]-eyeDy)*k;
+  const eyeMoved=Math.abs(eyeDx-prevEx)+Math.abs(eyeDy-prevEy)>.002;
+  let dirty=eyeMoved||!!G.gold||(G.phase==='over'&&t-flash<350)||(G.combo>=2&&G.comboUntil>t);
+  for(let i=parts.length-1;i>=0;i--){
+    const p=parts[i];p.life-=dt;dirty=true;
+    if(p.life<=0){parts.splice(i,1);continue}
+    p.vy+=p.g*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.rot+=p.vr*dt;
+  }
+  for(let i=pops.length-1;i>=0;i--){
+    const p=pops[i];p.life-=dt;dirty=true;
+    if(p.life<=0){pops.splice(i,1);continue}
+    p.y-=1.6*dt;
+  }
+  if(dirty)draw();
 }
 
 // ---------- ablakok ----------
@@ -504,6 +638,7 @@ function showPause(){
   <div class="btns"><button class="b hot" type="button" data-act="resume">Folytatás</button><button class="b" type="button" data-act="menu">Új játék</button></div>`);
 }
 function showOver(win){
+  if(!win)Kepesseg.haptic('over');
   showOv(`<h2 class="${win?'':'bad'}">${win?'Tele a pálya!':'Vége'}</h2><div class="big">${G.score.toLocaleString('hu-HU')}</div>
   <p>pont · ${G.eat} alma · ${SPN[G.speed]}${G.wrap?', átjárható fal':''}</p>${G.rec?'<span class="rec">Új rekord!</span>':`<p>Rekord: <b>${bestNow().toLocaleString('hu-HU')}</b></p>`}
   <div class="btns"><button class="b hot" type="button" data-act="new">Új játék</button><button class="b" type="button" data-act="menu">Beállítások</button></div>`);
@@ -513,7 +648,7 @@ card.addEventListener('click',e=>{
   if(a==='new'){newGame();beep(520,0.05)}
   else if(a==='cont'){const s=loadSave();if(s)resumeSave(s);else newGame()}
   else if(a==='resume')resume();
-  else if(a==='menu'){clearTimeout(timer);if(G&&G.phase==='pause'){/* a félbehagyott kör mentve marad */}showMenu()}
+  else if(a==='menu'){clearTimeout(timer);Kepesseg.wakeLock(false);if(G&&G.phase==='pause'){/* a félbehagyott kör mentve marad */}showMenu()}
   else if(a==='speed'){speed=+b.dataset.v;lsSet('kigyo-speed',String(speed));refreshOpts()}
   else if(a==='wrap'){wrap=!wrap;lsSet('kigyo-wrap',wrap?'1':'0');refreshOpts()}
 });
@@ -553,7 +688,7 @@ $('pauseBtn').addEventListener('click',()=>{if(G&&(G.phase==='play'||G.phase==='
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&G&&G.phase==='play')pause()});
 addEventListener('pagehide',save);
 
-fit();hud();showMenu();
+fit();hud();showMenu();requestAnimationFrame(t=>{lastRaf=t;frame(t)});
 if(window.__GAMES_TEST__)window.__kigyo={get G(){return G},N,step,turn,newGame,over,loadSave,draw}; // csak a játékteszt (tools/play_test.py) kapcsolja be
 })();
 </script>
@@ -654,11 +789,16 @@ if(window.__GAMES_TEST__)window.__kigyo={get G(){return G},N,step,turn,newGame,o
     t.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:3500;background:#0b0c10;color:#fff;border:1px solid #444;border-radius:10px;padding:10px 16px;font:700 15px system-ui,sans-serif;pointer-events:none';
     t.textContent='Kontroller csatlakoztatva';document.body.appendChild(t);setTimeout(function(){t.remove()},2500);
   }
+  function releaseAll(){
+    DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
+    BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+    held.navA=false;
+  }
   function poll(){
     raf=setTimeout(poll,16); /* időzítő, nem képkocka: álló képnél is figyeli a kontrollert */
     var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
     for(var i=0;i<pads.length;i++)if(pads[i]&&pads[i].connected){gp=pads[i];break}
-    if(!gp){for(var n in held)if(held[n])held[n]=false;return}
+    if(!gp){releaseAll();return}
     note();
     var pr=function(i){var b=gp.buttons[i];return !!b&&(b.pressed||b.value>.5)};
     var ax=gp.axes[0]||0,ay=gp.axes[1]||0,dz=.25;
@@ -667,12 +807,12 @@ if(window.__GAMES_TEST__)window.__kigyo={get G(){return G},N,step,turn,newGame,o
     var d=dialog();
     if(d){
       DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
-      BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+      BTN.forEach(function(b){if(b[0]!==9&&held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
       var now=performance.now(),any=null;DIRS.forEach(function(x){if(dirOn[x[0]])any=x[0]});
       if(any&&now-lastNav>220){lastNav=now;nav(d,any)}else if(!any)lastNav=0;
       var a=pr(0);if(a&&!held.navA){var f=document.activeElement;if(f&&d.contains(f)&&f.click)f.click();else{var b=buttons(d),hot=d.querySelector('.hot:not(:disabled)');(hot&&visible(hot)?hot:b[0])&&(hot&&visible(hot)?hot:b[0]).click()}}
       held.navA=a;
-      if(pr(9)&&!held.Escape)set('Escape',true,'Escape');else if(!pr(9))set('Escape',false,'Escape');
+      set('b9',pr(9),'Escape','Escape');
       return;
     }
     held.navA=pr(0);
@@ -680,7 +820,7 @@ if(window.__GAMES_TEST__)window.__kigyo={get G(){return G},N,step,turn,newGame,o
     BTN.forEach(function(b){set('b'+b[0],pr(b[0]),b[1],b[2])});
   }
   addEventListener('gamepadconnected',function(){if(!raf)poll()});
-  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i])any=true;if(!any){clearTimeout(raf);raf=0;for(var n in held)if(held[n]&&n.indexOf('Arrow')===0)set(n,false,n)}});
+  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i]&&p[i].connected)any=true;if(!any){clearTimeout(raf);raf=0;releaseAll()}});
   try{var p0=navigator.getGamepads();for(var i=0;i<p0.length;i++)if(p0[i]){poll();break}}catch(e){}
 })();
 /* @end gamepad */

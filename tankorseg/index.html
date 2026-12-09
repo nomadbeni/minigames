@@ -59,6 +59,9 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 }
 @media (hover:hover) and (pointer:fine){.pad{display:none}}
 #ov{position:fixed;inset:0;background:rgba(6,6,8,.86);display:grid;place-items:center;padding:calc(64px + env(safe-area-inset-top,0px)) 16px 16px;z-index:9}
+#confcv{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:10}
+.badge-ok{display:inline-block;padding:4px 10px;border-radius:999px;background:rgba(111,220,106,.18);border:1px solid var(--ok);color:var(--ok);font:700 13px/1.2 var(--disp)}
+.badge-rec{display:inline-block;padding:4px 12px;border-radius:999px;background:var(--accent);color:#231a04;font:700 14px/1.2 var(--disp)}
 .card{background:var(--panel);border:2px solid var(--line);border-radius:16px;padding:18px 16px;width:min(470px,100%);max-height:calc(100% - 24px);overflow:auto;display:flex;flex-direction:column;gap:12px;text-align:center}
 .card h1{margin:0;font:400 30px/1.05 var(--title);color:var(--accent);text-shadow:3px 3px 0 #000}
 .card h2{margin:0;font:400 26px/1.1 var(--title);color:var(--accent);text-shadow:2px 2px 0 #000}
@@ -106,6 +109,7 @@ button:not(:disabled):active{translate:0 1px}
   </div>
 </div>
 <div id="ov" hidden><div class="card" id="ovc"></div></div>
+<canvas id="confcv" aria-hidden="true" hidden></canvas>
 <script>
 /* @shared kepesseg */
 /* Modern böngészőképességek egy helyen. Mind opcionális: ha a böngésző nem tudja, vagy hibát ad, csendben nem
@@ -451,7 +455,11 @@ const SFX={
   appear:()=>tone(520,.15,'triangle',300,.04),
   life:()=>[523,659,784,1047,1319].forEach((f,i)=>tone(f,.1,'square',0,.05,i*.08)),
   start:()=>[392,523,659,784,659,784].forEach((f,i)=>tone(f,.12,'square',0,.05,i*.12)),
-  over:()=>[392,330,262,196].forEach((f,i)=>tone(f,.25,'square',0,.06,i*.22))
+  over:()=>[392,330,262,196].forEach((f,i)=>tone(f,.25,'square',0,.06,i*.22)),
+  combo:n=>{const b=520+Math.min(n,6)*95;tone(b,.07,'square',0,.05,0);tone(b*1.25,.1,'square',0,.05,.06)},
+  clear:()=>[523,659,784,1047].forEach((f,i)=>tone(f,.11,'square',0,.05,i*.09)),
+  perfect:()=>[523,659,784,1047,1319,1568].forEach((f,i)=>tone(f,.11,'square',0,.055,i*.08)),
+  record:()=>[523,659,784,1047,784,1047,1319].forEach((f,i)=>tone(f,.12,'square',0,.055,i*.09))
 };
 function engineSet(on){
   if(!AC)return;
@@ -462,9 +470,12 @@ function engineSet(on){
 }
 
 /* ---------------------------------------------------------------- state */
-const S={mode:'menu',stage:1,cells:new Uint8Array(NC*NC),score:0,lives:3,nextLife:10000,player:null,enemies:[],bullets:[],fx:[],pops:[],
-  bonus:null,reserve:[],spawnT:0,spawnIx:0,freeze:0,fort:0,baseDead:false,t:0,endT:0,kills:{basic:0,fast:0,power:0,armor:0},shots:0,banner:0,curBonusIx:0};
+const S={mode:'menu',stage:1,cells:new Uint8Array(NC*NC),score:0,lives:3,nextLife:10000,player:null,enemies:[],bullets:[],fx:[],rings:[],pops:[],
+  bonus:null,reserve:[],spawnT:0,spawnIx:0,freeze:0,fort:0,baseDead:false,t:0,endT:0,kills:{basic:0,fast:0,power:0,armor:0},shots:0,banner:0,curBonusIx:0,
+  shake:0,combo:0,comboT:0,lostLife:false,startBest:0};
 const KEY={d:-1,stack:[],fire:false};
+const BONUS_POP={star:'CSILLAG!',shield:'PAJZS!',clock:'FAGYASZTÁS!',bomb:'BOMBA!',fort:'ERŐD!',life:'+1 ÉLET!'};
+const BONUS_COL={star:'#ffd84a',shield:'#5fa8ff',clock:'#8fd6ff',bomb:'#ff8040',fort:'#d8dce4',life:'#6fdc6a'};
 
 function buildStage(n){
   const map=MAPS[(n-1)%MAPS.length].m;S.cells.fill(0);
@@ -487,15 +498,17 @@ function enemyList(n){
   return list.map((t,i)=>({type:t,bonus:i===3||i===8||i===12}));
 }
 function newTank(x,y,dir,enemy,type){return {x,y,dir,enemy,type:type||'player',hp:enemy?TYPES[type].hp:1,cd:0,f:0,moving:false,slide:0,
-  shield:0,spawn:enemy?56:0,think:30,lv:0,bonus:false,flash:0,shotWait:60+Math.random()*60}}
+  shield:0,spawn:enemy?56:0,think:30,lv:0,bonus:false,flash:0,recoil:0,muzzle:0,shotWait:60+Math.random()*60}}
 function startStage(n,fresh){
   Kepesseg.wakeLock(true);   // amíg tart a csata, a kijelző ne aludjon el
+  stopConfetti();
   S.stage=n;buildStage(n);
-  if(fresh){S.score=0;S.lives=3;S.nextLife=10000;S.shots=0}
+  if(fresh){S.score=0;S.lives=3;S.nextLife=10000;S.shots=0;S.startBest=SAVE.best}
   const lv=S.player&&!fresh?S.player.lv:0;
   S.player=newTank(PSPAWN.x,PSPAWN.y,0,false);S.player.lv=lv;S.player.shield=180;
-  S.enemies=[];S.bullets=[];S.fx=[];S.pops=[];S.bonus=null;S.reserve=enemyList(n);S.spawnT=30;S.spawnIx=0;
+  S.enemies=[];S.bullets=[];S.fx=[];S.rings=[];S.pops=[];S.bonus=null;S.reserve=enemyList(n);S.spawnT=30;S.spawnIx=0;
   S.freeze=0;S.fort=0;S.baseDead=false;S.t=0;S.endT=0;S.kills={basic:0,fast:0,power:0,armor:0};S.banner=120;
+  S.shake=0;S.combo=0;S.comboT=0;S.lostLife=false;
   S.mode='play';closeOv();hud();SFX.start();
 }
 
@@ -541,7 +554,8 @@ function fire(t){
   const cx=t.x+8+DX[t.dir]*7,cy=t.y+8+DY[t.dir]*7;
   S.bullets.push({x:cx-2,y:cy-2,dir:t.dir,spd,owner:t,enemy:t.enemy,steel:!t.enemy&&t.lv>=3});
   t.cd=t.enemy?30:(t.lv>=2?8:14);
-  if(!t.enemy){SFX.shot();S.shots++;$('score').dataset.shots=S.shots}
+  t.recoil=3;t.muzzle=4;
+  if(!t.enemy){SFX.shot();Kepesseg.haptic('tap');S.shots++;$('score').dataset.shots=S.shots}
 }
 function stepBullets(){
   for(const b of S.bullets){
@@ -589,28 +603,46 @@ function hitEnemy(e){
   e.hp--;e.flash=8;
   if(e.hp>0){SFX.hit();Kepesseg.haptic('tap');return}
   e.dead=true;S.kills[e.type]++;
+  S.combo=S.comboT>0?S.combo+1:1;S.comboT=150;
   boom(e.x+8,e.y+8,true);SFX.boom();Kepesseg.haptic('hit');
-  addScore(TYPES[e.type].pts,e.x+8,e.y+8);
+  addScore(TYPES[e.type].pts,e.x+8,e.y+8,'#ffffff');
+  if(S.combo>=2){
+    const cb=Math.min(500,(S.combo-1)*50);
+    addScore(cb,e.x+8,e.y-2,'#ffd84a','×'+S.combo+' KOMBO!');
+    SFX.combo(S.combo);
+  }
   hud();
 }
 function killPlayer(){
-  const p=S.player;p.dead=true;boom(p.x+8,p.y+8,true);SFX.big();Kepesseg.haptic('hurt');
+  const p=S.player;p.dead=true;S.lostLife=true;S.combo=0;S.comboT=0;
+  boom(p.x+8,p.y+8,true);S.shake=Math.max(S.shake,10);
+  S.rings.push({x:p.x+8,y:p.y+8,t:22,maxT:22,r:24,col:'#ff6040'});
+  SFX.big();Kepesseg.haptic('hurt');
   S.lives--;hud();
   if(S.lives<=0){S.endT=120;S.mode='ending'}
   else{S.respawn=70}
 }
 function baseHit(){
-  S.baseDead=true;boom(BASE.x+8,BASE.y+8,true);boom(BASE.x+4,BASE.y+10,true);SFX.big();Kepesseg.haptic('boom');
+  S.baseDead=true;boom(BASE.x+8,BASE.y+8,true);boom(BASE.x+4,BASE.y+10,true);
+  S.shake=Math.max(S.shake,14);
+  S.rings.push({x:BASE.x+8,y:BASE.y+8,t:26,maxT:26,r:30,col:'#ff5a4a'});
+  SFX.big();Kepesseg.haptic('boom');
   S.endT=120;S.mode='ending';
 }
-function addScore(n,x,y){
+function addScore(n,x,y,col,label){
   S.score=Math.min(9999999,S.score+n);
-  if(x!==undefined)S.pops.push({x,y,txt:String(n),t:50});
-  while(S.score>=S.nextLife){S.nextLife+=10000;if(S.lives<9){S.lives++;SFX.life()}}
+  if(x!==undefined){
+    const txt=label||('+'+n),big=!!label,dur=big?66:50;
+    S.pops.push({x:Math.max(24,Math.min(W-24,x)),y:Math.max(12,Math.min(W-6,y)),txt,col:col||'#ffffff',big,t:dur,maxT:dur});
+  }
+  while(S.score>=S.nextLife){S.nextLife+=10000;if(S.lives<9){S.lives++;SFX.life();S.pops.push({x:W/2,y:BASE.y-12,txt:'+1 ÉLET!',col:'#6fdc6a',big:true,t:72,maxT:72})}}
   hud();
 }
 function spark(x,y){S.fx.push({x,y,t:10,big:false})}
-function boom(x,y,big){S.fx.push({x,y,t:big?28:12,big})}
+function boom(x,y,big){
+  S.fx.push({x,y,t:big?28:12,big});
+  if(big){S.rings.push({x,y,t:18,maxT:18,r:18,col:'#ffd84a'});S.shake=Math.max(S.shake,6)}
+}
 
 /* ---------------------------------------------------------------- bonuses */
 function dropBonus(){
@@ -623,12 +655,14 @@ function dropBonus(){
   }
 }
 function takeBonus(){
-  const b=S.bonus,p=S.player;S.bonus=null;SFX.bonus();Kepesseg.haptic('reward');addScore(500,b.x+8,b.y+8);
+  const b=S.bonus,p=S.player;S.bonus=null;SFX.bonus();Kepesseg.haptic('reward');
+  addScore(500,b.x+8,b.y+8,'#ffffff');
+  S.pops.push({x:Math.max(28,Math.min(W-28,b.x+8)),y:Math.max(12,b.y-2),txt:BONUS_POP[b.kind]||'BÓNUSZ!',col:BONUS_COL[b.kind]||'#ffd84a',big:true,t:68,maxT:68});
   switch(b.kind){
     case 'star':p.lv=Math.min(3,p.lv+1);break;
     case 'shield':p.shield=600;break;
     case 'clock':S.freeze=480;break;
-    case 'bomb':for(const e of S.enemies)if(!e.dead&&e.spawn<=0){e.dead=true;S.kills[e.type]++;boom(e.x+8,e.y+8,true)}SFX.big();hud();break;
+    case 'bomb':for(const e of S.enemies)if(!e.dead&&e.spawn<=0){e.dead=true;S.kills[e.type]++;boom(e.x+8,e.y+8,true)}S.shake=Math.max(S.shake,10);SFX.big();Kepesseg.haptic('boom');hud();break;
     case 'fort':S.fort=900;ring(STEEL);break;
     case 'life':if(S.lives<9)S.lives++;SFX.life();hud();break;
   }
@@ -652,6 +686,8 @@ function spawnEnemies(){
 function stepEnemy(e){
   if(e.spawn>0){e.spawn--;return}
   if(e.flash>0)e.flash--;
+  if(e.recoil>0)e.recoil--;
+  if(e.muzzle>0)e.muzzle--;
   if(e.cd>0)e.cd--;
   if(S.freeze>0)return;
   const T=TYPES[e.type];
@@ -687,13 +723,17 @@ function lined(e,x,y){
 function step(){
   S.t++;
   if(S.banner>0)S.banner--;
+  if(S.shake>0)S.shake--;
+  if(S.comboT>0){S.comboT--;if(S.comboT<=0)S.combo=0}
   for(const f of S.fx)f.t--;S.fx=S.fx.filter(f=>f.t>0);
-  for(const q of S.pops){q.t--;q.y-=.3}S.pops=S.pops.filter(q=>q.t>0);
+  for(const r of S.rings)r.t--;S.rings=S.rings.filter(r=>r.t>0);
+  for(const q of S.pops){q.t--;q.y-=.26}S.pops=S.pops.filter(q=>q.t>0);
   if(S.mode!=='play'&&S.mode!=='ending')return;
   const p=S.player;
   /* player */
   if(p&&!p.dead&&S.mode==='play'){
     if(p.cd>0)p.cd--;if(p.shield>0)p.shield--;if(p.spawn>0)p.spawn--;
+    if(p.recoil>0)p.recoil--;if(p.muzzle>0)p.muzzle--;
     const d=KEY.d;
     if(d>=0){p.moving=drive(p,d,1);p.slide=onIce(p)?24:0}
     else if(p.slide>0){p.slide--;if(!drive(p,p.dir,1))p.slide=0;p.moving=true}
@@ -719,18 +759,23 @@ function finish(){
   Kepesseg.wakeLock(false);
   engineSet(false);KEY.fire=false;
   const won=S.won&&!S.baseDead&&S.lives>0;S.won=false;
+  const perfect=won&&!S.lostLife;
+  if(perfect){S.score=Math.min(9999999,S.score+500);hud()}
+  const isNewRec=S.score>0&&S.score>S.startBest;
   SAVE.best=Math.max(SAVE.best,S.score);
   if(won)SAVE.reached=Math.max(SAVE.reached,Math.min(99,S.stage+1));
   writeSave();
   const rows=Object.keys(TYPES).map(k=>`<canvas data-t="${k}" width="16" height="16"></canvas><span>${TYPES[k].name} · ${S.kills[k]} db</span><b>${S.kills[k]*TYPES[k].pts}</b>`).join('');
   if(won){
     S.mode='clear';Kepesseg.haptic('reward');
-    showOv(`<h2>PÁLYA ${S.stage} · KÉSZ</h2><div class="tally">${rows}</div><p class="stat">${S.score} pont</p><p class="small">Rekord: ${SAVE.best}</p>
+    if(perfect)SFX.perfect();else SFX.clear();
+    showOv(`<h2>PÁLYA ${S.stage} · KÉSZ</h2>${perfect?'<div><span class="badge-ok">★ Hibátlan pálya! +500 pont</span></div>':''}<div class="tally">${rows}</div><p class="stat">${S.score} pont</p><p class="small">Rekord: ${SAVE.best}</p>
       <div class="btns"><button class="btn hot" id="ovNext">Következő pálya</button><button class="btn" id="ovMenu">Menü</button></div>`);
     $('ovNext').onclick=()=>{audio();startStage(S.stage+1,false)};
   }else{
-    S.mode='over';SFX.over();Kepesseg.haptic('over');
-    showOv(`<h2 class="bad">VÉGE</h2><p>${S.baseDead?'Eltalálták a zászlós bunkert.':'Elfogyott minden tankod.'}</p><div class="tally">${rows}</div>
+    S.mode='over';Kepesseg.haptic(isNewRec?'reward':'over');
+    if(isNewRec){SFX.record();startConfetti()}else SFX.over();
+    showOv(`<h2 class="bad">VÉGE</h2>${isNewRec?'<div><span class="badge-rec">★ ÚJ REKORD! ★</span></div>':''}<p>${S.baseDead?'Eltalálták a zászlós bunkert.':'Elfogyott minden tankod.'}</p><div class="tally">${rows}</div>
       <p class="stat">${S.score} pont</p><p class="small">Pálya: ${S.stage} · Rekord: ${SAVE.best}</p>
       <div class="btns"><button class="btn hot" id="ovNew">Új játék</button><button class="btn" id="ovRetry">Újra a ${S.stage}. pályától</button><button class="btn" id="ovMenu">Menü</button></div>`);
     $('ovNew').onclick=()=>{audio();startStage(1,true)};
@@ -741,10 +786,44 @@ function finish(){
 }
 
 /* ---------------------------------------------------------------- draw */
-let CALM=false;   // csökkentett mozgás: nincs villogás, a villogó jelek állnak
+let CALM=false,QUAL=2;   // csökkentett mozgás: nincs villogás, a villogó jelek állnak
+const CONF=[],CONF_COL=['#ffc533','#ff5a4a','#6fdc6a','#5fa8ff','#ff8ad4','#ffffff'];
+function startConfetti(){
+  CONF.length=0;
+  if(Kepesseg.calm())return;
+  const c=$('confcv');if(!c)return;
+  const dpr=Math.min(2,devicePixelRatio||1);
+  c.width=Math.round(innerWidth*dpr);c.height=Math.round(innerHeight*dpr);
+  c.hidden=false;
+  const n=QUAL>=2?56:28;
+  for(let i=0;i<n;i++){
+    CONF.push({x:innerWidth*(.15+Math.random()*.7),y:-12-Math.random()*90,
+      vx:(Math.random()-.5)*4.5,vy:2+Math.random()*3.8,rot:Math.random()*6.28,vr:(Math.random()-.5)*.22,
+      w:5+Math.random()*5,h:3+Math.random()*4,col:CONF_COL[i%CONF_COL.length],t:130+Math.random()*50});
+  }
+}
+function stopConfetti(){CONF.length=0;const c=$('confcv');if(c)c.hidden=true}
+function stepConfetti(){
+  if(!CONF.length)return;
+  const c=$('confcv');if(!c)return;
+  const dpr=Math.min(2,devicePixelRatio||1),g=c.getContext('2d');
+  if(c.width!==Math.round(innerWidth*dpr)||c.height!==Math.round(innerHeight*dpr)){
+    c.width=Math.round(innerWidth*dpr);c.height=Math.round(innerHeight*dpr);
+  }
+  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,innerWidth,innerHeight);
+  for(let i=CONF.length-1;i>=0;i--){
+    const p=CONF[i];p.x+=p.vx;p.y+=p.vy;p.vy+=.07;p.vx*=.992;p.rot+=p.vr;p.t--;
+    if(p.t<=0||p.y>innerHeight+20){CONF.splice(i,1);continue}
+    g.save();g.globalAlpha=Math.min(1,p.t/28);g.translate(p.x,p.y);g.rotate(p.rot);
+    g.fillStyle=p.col;g.fillRect(-p.w/2,-p.h/2,p.w,p.h);g.restore();
+  }
+  if(!CONF.length)c.hidden=true;
+}
 function draw(){
   CALM=Kepesseg.calm();
   ctx.fillStyle='#000';ctx.fillRect(0,0,W,W);
+  ctx.save();
+  if(S.shake>0&&!CALM){const sh=Math.min(3,S.shake*.25);ctx.translate(Math.round((Math.random()*2-1)*sh),Math.round((Math.random()*2-1)*sh))}
   /* ground layer */
   for(let cy=0;cy<NC;cy++)for(let cx=0;cx<NC;cx++){
     const v=S.cells[cy*NC+cx],x=cx*C,y=cy*C;
@@ -773,8 +852,26 @@ function draw(){
     ctx.fillStyle=f.big?(k<.5?'#ffffff':'#ffb020'):'#ffffff';ctx.fillRect(Math.round(f.x-r),Math.round(f.y-r/2),Math.round(r*2),Math.round(r));ctx.fillRect(Math.round(f.x-r/2),Math.round(f.y-r),Math.round(r),Math.round(r*2));
     if(f.big){ctx.fillStyle='#d83a1a';ctx.fillRect(Math.round(f.x-r/3),Math.round(f.y-r/3),Math.round(r*.66),Math.round(r*.66))}
   }
-  ctx.font='bold 8px "Chakra Petch",monospace';ctx.textAlign='center';
-  for(const q of S.pops){ctx.fillStyle='#000';ctx.fillText(q.txt,q.x+1,q.y+1);ctx.fillStyle='#ffffff';ctx.fillText(q.txt,q.x,q.y)}
+  /* expanding shockwave rings */
+  if(QUAL>=1&&S.rings.length){
+    for(const r of S.rings){
+      const k=1-r.t/r.maxT,rad=3+k*(QUAL>=2?r.r:r.r*.65);
+      ctx.save();ctx.globalAlpha=Math.max(0,(1-k)*(CALM?.45:.85));
+      ctx.strokeStyle=r.col;ctx.lineWidth=QUAL>=2?1.5:1;
+      ctx.beginPath();ctx.arc(r.x,r.y,rad,0,Math.PI*2);ctx.stroke();
+      if(QUAL>=2&&!CALM&&k<.55){ctx.strokeStyle='#ffffff';ctx.lineWidth=1;ctx.beginPath();ctx.arc(r.x,r.y,rad*.58,0,Math.PI*2);ctx.stroke()}
+      ctx.restore();
+    }
+  }
+  ctx.textAlign='center';
+  for(const q of S.pops){
+    ctx.save();ctx.globalAlpha=Math.min(1,q.t/14);
+    ctx.font=q.big?'bold 9px "Chakra Petch",monospace':'bold 8px "Chakra Petch",monospace';
+    ctx.fillStyle='#000';ctx.fillText(q.txt,q.x+1,q.y+1);
+    ctx.fillStyle=q.col||'#ffffff';ctx.fillText(q.txt,q.x,q.y);
+    ctx.restore();
+  }
+  ctx.restore();
   if(S.freeze>0&&(CALM||Math.floor(S.t/20)%2))Kepesseg.flash(ctx,W,W,'#78b4ff',.12);   // csökkentett mozgásnál álló keret
   if(S.banner>0&&S.mode==='play'){
     ctx.fillStyle='rgba(0,0,0,.65)';ctx.fillRect(0,86,W,36);ctx.font='bold 14px "Chakra Petch",monospace';ctx.fillStyle='#ffd84a';
@@ -792,7 +889,13 @@ function drawTank(t){
   else if(t.type==='armor')pal=t.hp>=4?'a4':t.hp===3?'a3':'a2';
   if(t.flash>0&&(CALM||t.flash%2))pal='bonus';
   const img=getTank(pal,t.enemy?t.type:(t.lv>=3?'power':t.lv>=1?'armor':'basic'),t.f);
-  ctx.save();ctx.translate(Math.round(t.x)+8,Math.round(t.y)+8);ctx.rotate(t.dir*Math.PI/2);ctx.drawImage(img,-8,-8);ctx.restore();
+  const rx=t.recoil>0&&!CALM?-DX[t.dir]*t.recoil*.4:0,ry=t.recoil>0&&!CALM?-DY[t.dir]*t.recoil*.4:0;
+  ctx.save();ctx.translate(Math.round(t.x+rx)+8,Math.round(t.y+ry)+8);ctx.rotate(t.dir*Math.PI/2);ctx.drawImage(img,-8,-8);ctx.restore();
+  if(t.muzzle>0){
+    const mx=Math.round(t.x+8+DX[t.dir]*9),my=Math.round(t.y+8+DY[t.dir]*9),mr=t.muzzle>2?3:2;
+    ctx.fillStyle='#ffd84a';ctx.fillRect(mx-mr,my-mr,mr*2,mr*2);
+    ctx.fillStyle='#ffffff';ctx.fillRect(mx-1,my-1,2,2);
+  }
   if(!t.enemy&&t.shield>0){ /* shield shimmer */
     const ph=CALM?0:Math.floor(S.t/3)%2;ctx.strokeStyle=ph?'#ffffff':'#5fa8ff';ctx.lineWidth=1;
     ctx.beginPath();ctx.arc(Math.round(t.x)+8,Math.round(t.y)+8,10+ph,0,Math.PI*2);ctx.stroke()}
@@ -807,6 +910,7 @@ function showOv(html){$('ovc').innerHTML=html;$('ov').hidden=false;const h=$('ov
 function closeOv(){$('ov').hidden=true}
 function menu(){
   Kepesseg.wakeLock(false);
+  stopConfetti();
   S.mode='menu';engineSet(false);KEY.fire=false;
   let lv='';for(let i=1;i<=Math.min(12,Math.max(6,SAVE.reached));i++)lv+=`<button data-s="${i}" ${i<=SAVE.reached?'':'disabled'} aria-label="${i}. pálya">${i}</button>`;
   const bon=BONUS.map(k=>`<canvas data-b="${k}" width="12" height="12"></canvas><span>${BONUS_TXT[k].replace(/^([^:]+):/,'<b>$1:</b>')}</span>`).join('');
@@ -891,10 +995,11 @@ addEventListener('resize',fit);
 if(window.ResizeObserver)new ResizeObserver(fit).observe($('stage'));
 let last=performance.now(),acc=0;
 function frame(now){
+  QUAL=Kepesseg.quality(now);
   acc+=Math.min(100,now-last);last=now;let n=0;
   while(acc>=1000/FPS&&n<5){if(S.mode==='play'||S.mode==='ending')step();else S.t++;acc-=1000/FPS;n++}
   if(n===5)acc=0;
-  draw();requestAnimationFrame(frame);
+  draw();stepConfetti();requestAnimationFrame(frame);
 }
 buildStage(1);fit();menu();requestAnimationFrame(frame);
 /* for the automatic tests only */
@@ -1093,11 +1198,16 @@ if(window.__GAMES_TEST__)window.__tank={S,KEY,step,startStage,BASE_RING};
     t.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:3500;background:#0b0c10;color:#fff;border:1px solid #444;border-radius:10px;padding:10px 16px;font:700 15px system-ui,sans-serif;pointer-events:none';
     t.textContent='Kontroller csatlakoztatva';document.body.appendChild(t);setTimeout(function(){t.remove()},2500);
   }
+  function releaseAll(){
+    DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
+    BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+    held.navA=false;
+  }
   function poll(){
     raf=setTimeout(poll,16); /* időzítő, nem képkocka: álló képnél is figyeli a kontrollert */
     var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
     for(var i=0;i<pads.length;i++)if(pads[i]&&pads[i].connected){gp=pads[i];break}
-    if(!gp){for(var n in held)if(held[n])held[n]=false;return}
+    if(!gp){releaseAll();return}
     note();
     var pr=function(i){var b=gp.buttons[i];return !!b&&(b.pressed||b.value>.5)};
     var ax=gp.axes[0]||0,ay=gp.axes[1]||0,dz=.25;
@@ -1106,12 +1216,12 @@ if(window.__GAMES_TEST__)window.__tank={S,KEY,step,startStage,BASE_RING};
     var d=dialog();
     if(d){
       DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
-      BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+      BTN.forEach(function(b){if(b[0]!==9&&held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
       var now=performance.now(),any=null;DIRS.forEach(function(x){if(dirOn[x[0]])any=x[0]});
       if(any&&now-lastNav>220){lastNav=now;nav(d,any)}else if(!any)lastNav=0;
       var a=pr(0);if(a&&!held.navA){var f=document.activeElement;if(f&&d.contains(f)&&f.click)f.click();else{var b=buttons(d),hot=d.querySelector('.hot:not(:disabled)');(hot&&visible(hot)?hot:b[0])&&(hot&&visible(hot)?hot:b[0]).click()}}
       held.navA=a;
-      if(pr(9)&&!held.Escape)set('Escape',true,'Escape');else if(!pr(9))set('Escape',false,'Escape');
+      set('b9',pr(9),'Escape','Escape');
       return;
     }
     held.navA=pr(0);
@@ -1119,7 +1229,7 @@ if(window.__GAMES_TEST__)window.__tank={S,KEY,step,startStage,BASE_RING};
     BTN.forEach(function(b){set('b'+b[0],pr(b[0]),b[1],b[2])});
   }
   addEventListener('gamepadconnected',function(){if(!raf)poll()});
-  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i])any=true;if(!any){clearTimeout(raf);raf=0;for(var n in held)if(held[n]&&n.indexOf('Arrow')===0)set(n,false,n)}});
+  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i]&&p[i].connected)any=true;if(!any){clearTimeout(raf);raf=0;releaseAll()}});
   try{var p0=navigator.getGamepads();for(var i=0;i<p0.length;i++)if(p0[i]){poll();break}}catch(e){}
 })();
 /* @end gamepad */

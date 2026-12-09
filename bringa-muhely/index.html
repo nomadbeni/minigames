@@ -204,6 +204,7 @@ const K=(()=>{
   api.beep=(f=440,d=.08,type='square',vol=.06,slide=0)=>{
     if(!api.sound)return;
     try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+      if(ac.state==='suspended'){const r=ac.resume();if(r&&r.catch)r.catch(()=>{})}
       const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
       o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);
       g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);

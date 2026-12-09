@@ -46,6 +46,11 @@ canvas{display:block;border-radius:10px;touch-action:none;image-rendering:pixela
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .diffs{gap:6px}.diffs .btn{font-size:15px;padding:9px 10px;min-height:44px}.diffs small{font-size:12px;opacity:.75}
 .big{font:700 34px/1 var(--disp);color:var(--gold)}
+.rec{display:inline-block;align-self:flex-start;padding:4px 12px;border-radius:999px;background:var(--gold);color:#261a00;font:700 14px/1.2 var(--disp);letter-spacing:.04em}
+.stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+.stats-grid .sg{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 6px;display:flex;flex-direction:column;gap:2px;text-align:center}
+.stats-grid .sg b{font:700 20px/1.1 var(--disp);color:var(--fg)}
+.stats-grid .sg span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
 .toggle .btn[aria-pressed="true"]{background:var(--accent);color:#fff}
 /* Reading kit: readable type, split-word colouring, speaker button */
 .w{white-space:nowrap;font-weight:600;letter-spacing:.03em}
@@ -371,6 +376,7 @@ const K=(()=>{
   api.beep=(f=440,d=.08,type='square',vol=.06,slide=0)=>{
     if(!api.sound)return;
     try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+      if(ac.state==='suspended'){const r=ac.resume();if(r&&r.catch)r.catch(()=>{})}
       const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
       o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);
       g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);
@@ -484,9 +490,16 @@ addEventListener('resize',fit);
 let G=null,paused=true,raf=0,last=0;
 const SQY=540;
 function start(){
+  Kepesseg.wakeLock(true);
   const D=diffOf(best.diff);
-  G={diff:D.k,mult:D.m,x:LW/2,tx:LW/2,men:5,rate:1,dmg:1,wi:0,shield:0,cd:0,t:0,wave:1,waveT:0,zs:[],bul:[],gates:[],crates:[],fx:[],txt:[],kills:0,spawnT:1.5,gateT:3,crateT:10,boss:null,banner:'1. HULLÁM',bannerT:2,scroll:0,gatesOK:0,gatesN:0,over:false};
+  FLOATS.length=0;
+  G={diff:D.k,mult:D.m,x:LW/2,tx:LW/2,men:5,rate:1,dmg:1,wi:0,shield:0,cd:0,t:0,wave:1,waveT:0,zs:[],bul:[],gates:[],crates:[],fx:[],txt:[],kills:0,spawnT:1.5,gateT:3,crateT:10,boss:null,banner:'1. HULLÁM',bannerT:2,scroll:0,gatesOK:0,gatesN:0,shake:0,shakePow:0,streak:0,streakT:0,waveLost:false,bonusPts:0,over:false};
   closeOv();fit();paused=false;last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);hud();
+}
+function addShake(dur,pow=4){if(G&&!Kepesseg.calm()){G.shake=Math.max(G.shake,dur);G.shakePow=Math.max(G.shakePow,pow)}}
+function fanfare(kind){
+  const seq=kind==='boss'||kind==='record'?[523,659,784,1047]:kind==='wave'?[660,880,1100]:[587,880,1175];
+  seq.forEach((f,i)=>setTimeout(()=>K.beep(f,i===seq.length-1?.14:.07,'triangle',.045),i*65));
 }
 function hud(){$('#men').textContent=G.men;$('#wpn').innerHTML=K.word(WEAPONS[G.wi].w,0);$('#wave').textContent=G.wave}
 /* ---------- input: relative drag or keys ---------- */
@@ -518,11 +531,16 @@ let QL=2;   // díszítő grafika szintje (Kepesseg.quality): 2 teljes, 1 kevese
 function loop(now){const dt=Math.min(.033,(now-last)/1000);last=now;if(!paused&&G&&!G.over){QL=Kepesseg.quality(now);update(dt)}draw();if(G&&!G.over)raf=requestAnimationFrame(loop)}
 function update(dt){
   G.t+=dt;G.scroll+=dt*40;if(G.bannerT>0)G.bannerT-=dt;
+  if(G.shake>0){G.shake=Math.max(0,G.shake-dt);if(G.shake===0)G.shakePow=0}
+  if(G.streakT>0){G.streakT-=dt;if(G.streakT<=0)G.streak=0}
   if(keys.arrowleft||keys.a)G.tx=Math.max(24,G.tx-260*dt);if(keys.arrowright||keys.d)G.tx=Math.min(LW-24,G.tx+260*dt);
   G.x+=(G.tx-G.x)*Math.min(1,dt*12);
   /* waves: 28 s each, a boss every fifth wave */
   G.waveT+=dt;
-  if(!G.boss&&G.waveT>28){G.wave++;G.waveT=0;G.banner=G.wave+'. HULLÁM';G.bannerT=1.8;K.addXP(4);if(G.wave%5===0)spawnBoss();hud()}
+  if(!G.boss&&G.waveT>28){
+    if(!G.waveLost){G.bonusPts+=50;K.addXP(8);floatText(LW/2,SQY-90,'⭐ Tiszta hullám! +50','#ffcf3f',true);fanfare('wave');Kepesseg.haptic('reward')}
+    G.waveLost=false;G.wave++;G.waveT=0;G.banner=G.wave+'. HULLÁM';G.bannerT=1.8;K.addXP(4);if(G.wave%5===0)spawnBoss();hud()
+  }
   if(!G.boss||G.boss.y<SQY-200){G.spawnT-=dt;if(G.spawnT<=0){const burst=Math.min((1+Math.floor(G.wave/3))*G.mult,MAXZ-G.zs.length);for(let i=0;i<burst;i++)spawnZombie();G.spawnT=Math.max(.3,1.7-G.wave*.12)}}
   G.gateT-=dt;if(G.gateT<=0){spawnGate();G.gateT=7+Math.random()*2}
   G.crateT-=dt;if(G.crateT<=0&&G.wi<WEAPONS.length-1){G.crates.push({x:40+Math.random()*(LW-80),y:-20,hp:20+G.wi*25+G.wave*4,max:20+G.wi*25+G.wave*4});G.crateT=22+Math.random()*8}
@@ -540,30 +558,45 @@ function update(dt){
   for(const b of G.bul){b.x+=b.vx*dt;b.y+=b.vy*dt;
     for(const z of [...near(b.x,b.y,1),...big]){if(b.dead||b.hit.has(z))continue;const r=z===G.boss?40:z.crate?16:z.tough?14:10;
       if(Math.abs(z.x-b.x)<r&&Math.abs(z.y-b.y)<r+6){z.hp-=b.d;z.fl=performance.now()+90;if(Math.random()<.35||b.d>=3)floatText(z.x,z.y-14,'-'+Math.round(b.d),'#ffd166');b.hit.add(z);if(!b.pierce)b.dead=true;
-        if(b.blast){for(const o of near(b.x,b.y,2))if(Math.hypot(o.x-b.x,o.y-b.y)<50)o.hp-=b.d*.6;G.fx.push({x:b.x,y:b.y,r:50,t:.3,c:'#ff7a1a'})}}}
+        if(b.blast){for(const o of near(b.x,b.y,2))if(Math.hypot(o.x-b.x,o.y-b.y)<50)o.hp-=b.d*.6;G.fx.push({x:b.x,y:b.y,r:50,t:.3,c:'#ff7a1a'});addShake(.18,3.5);Kepesseg.haptic('boom')}}}
     if(b.y<-30||b.x<-20||b.x>LW+20)b.dead=true}
   G.bul=G.bul.filter(b=>!b.dead);
   /* zombies */
   const sw=squadW()/2;
   for(const z of G.zs){z.wob+=dt;z.y+=z.vy*dt;z.x+=Math.sin(z.wob*2)*8*dt+Math.sign(G.x-z.x)*(z.y>SQY-180?22:6)*dt;
-    if(z.hp<=0&&!z.dead){z.dead=true;G.kills++;G.fx.push({x:z.x,y:z.y,r:14,t:.25,c:'#9ad06a'});K.beep(160,.04,'square',.02)}
-    if(!z.dead&&z.y>SQY-14&&Math.abs(z.x-G.x)<sw+8){z.dead=true;if(G.shield>0){G.shield-=z.dmgMen;G.fx.push({x:z.x,y:z.y,r:20,t:.3,c:'#7fdcff'})}else{G.men-=z.dmgMen;K.bad();G.fx.push({x:z.x,y:z.y,r:20,t:.3,c:'#ff4d5a'});hud()}}
+    if(z.hp<=0&&!z.dead){z.dead=true;G.kills++;G.streak++;G.streakT=2;G.fx.push({x:z.x,y:z.y,r:14,t:.25,c:'#9ad06a'});K.beep(160,.04,'square',.02)}
+    if(!z.dead&&z.y>SQY-14&&Math.abs(z.x-G.x)<sw+8){z.dead=true;if(G.shield>0){G.shield-=z.dmgMen;G.fx.push({x:z.x,y:z.y,r:20,t:.3,c:'#7fdcff'});Kepesseg.haptic('hit')}else{G.men-=z.dmgMen;G.waveLost=true;K.bad();addShake(.16,3);Kepesseg.haptic('hurt');G.fx.push({x:z.x,y:z.y,r:20,t:.3,c:'#ff4d5a'});hud()}}
     if(!z.dead&&z.y>LH+20)z.dead=true}
   G.zs=G.zs.filter(z=>!z.dead);
   /* crates: shoot them open for the next weapon */
   for(const c of G.crates){c.y+=34*dt;if(c.hp<=0&&!c.dead){c.dead=true;G.wi=Math.min(WEAPONS.length-1,G.wi+1);K.seen(WEAPONS[G.wi].w);K.good();
+      fanfare('crate');Kepesseg.haptic('reward');floatText(c.x,Math.min(c.y,SQY-60),'FEGYVER!','#ffcf3f',true);
       G.txt.push({t:'Új fegyver:',w:WEAPONS[G.wi].w,y:SQY-170,life:2.2});hud()}if(c.y>LH+30)c.dead=true}
   G.crates=G.crates.filter(c=>!c.dead);
   /* gates: whichever half the squad is in when the gate reaches it */
   for(const g of G.gates){g.y+=60*dt;
     if(!g.hit&&g.y>=SQY-20){g.hit=true;const side=G.x<LW/2?g.l:g.r;const before=G.men;side.fx(G);G.men=Math.max(1,Math.min(200,Math.round(G.men)));G.gatesN++;
-      const good=isGood(side);if(good){G.gatesOK++;K.seen(side.w);K.good()}else K.bad();g.pick=G.x<LW/2?'l':'r';
-      G.txt.push({t:(side.t?side.t+' ':''),w:side.w,y:SQY-120,life:1.4,good});void before;hud()}}
+      const good=isGood(side);
+      if(good){
+        G.gatesOK++;K.seen(side.w);K.good();fanfare('gate');addShake(.12,2);Kepesseg.haptic('reward');
+        const diff=G.men-before;
+        floatText(G.x,SQY-44,diff>0?`+${diff} OSZTAG!`:K.plain(side.w).toUpperCase()+'!','#3ddc84',true);
+      }else{
+        if(G.men<before)G.waveLost=true;
+        K.bad();addShake(.16,3);Kepesseg.haptic('hurt');
+      }
+      g.pick=G.x<LW/2?'l':'r';
+      G.txt.push({t:(side.t?side.t+' ':''),w:side.w,y:SQY-120,life:1.4,good});hud()}}
   G.gates=G.gates.filter(g=>g.y<LH+80);
   /* boss */
   if(G.boss){const b=G.boss;b.t+=dt;if(b.y<SQY-150)b.y+=b.vy*dt;else b.y+=b.vy*.35*dt;b.x+=(G.x-b.x)*.3*dt;
-    if(b.y>SQY-30){G.men-=Math.max(1,Math.ceil(G.men*.5));b.y-=120;K.bad();hud()}
-    if(b.hp<=0){G.kills+=10;G.boss=null;G.wave++;G.waveT=0;G.banner='ÓRIÁS LEGYŐZVE';G.bannerT=2;K.good();K.addXP(25);G.men=Math.min(200,G.men+5);hud()}}
+    if(b.y>SQY-30){G.men-=Math.max(1,Math.ceil(G.men*.5));G.waveLost=true;b.y-=120;K.bad();addShake(.35,6);Kepesseg.haptic('boom');hud()}
+    if(b.hp<=0){
+      if(!G.waveLost){G.bonusPts+=50;K.addXP(8);floatText(LW/2,SQY-85,'⭐ Tiszta hullám! +50','#ffcf3f',true)}
+      G.waveLost=false;G.kills+=10;G.boss=null;G.wave++;G.waveT=0;G.banner='ÓRIÁS LEGYŐZVE';G.bannerT=2;
+      floatText(LW/2,SQY-120,'FŐNÖK LEGYŐZVE!','#ffcf3f',true);addShake(.4,7);fanfare('boss');Kepesseg.haptic('reward');
+      K.addXP(25);G.men=Math.min(200,G.men+5);hud()
+    }}
   G.fx=G.fx.filter(f=>(f.t-=dt)>0);G.txt=G.txt.filter(t=>(t.life-=dt)>0);
   if(G.men<=0){G.men=0;hud();over()}
 }
@@ -606,14 +639,21 @@ function buildRoad(){
 /* Visszajelzés: fehér felvillanás a találatot kapó alakon, felfelé úszó szám. Csökkentett mozgásnál nincs felvillanás. */
 const CALM=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){return false}};
 const FLOATS=[];
-function floatText(x,y,txt,c){FLOATS.push({x,y,txt,c:c||'#fff',t0:performance.now()});if(FLOATS.length>40)FLOATS.shift()}
-function drawFloats(ctx,size){const now=performance.now();ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';ctx.font=`800 ${size}px Lexend, Verdana, sans-serif`;
-  for(let i=FLOATS.length-1;i>=0;i--){const f=FLOATS[i],a=(now-f.t0)/700;if(a>=1){FLOATS.splice(i,1);continue}
-    ctx.globalAlpha=1-a;ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(f.txt,f.x,f.y-a*24);ctx.fillStyle=f.c;ctx.fillText(f.txt,f.x,f.y-a*24)}
+function floatText(x,y,txt,c,big=false){
+  const cap=QL===2?36:QL===1?20:10;
+  FLOATS.push({x:Math.max(28,Math.min(LW-28,x)),y,txt,c:c||'#fff',t0:performance.now(),dur:big?1100:700,big});
+  while(FLOATS.length>cap)FLOATS.shift();
+}
+function drawFloats(ctx,size){const now=performance.now();ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';
+  for(let i=FLOATS.length-1;i>=0;i--){const f=FLOATS[i],a=(now-f.t0)/f.dur;if(a>=1){FLOATS.splice(i,1);continue}
+    ctx.globalAlpha=Math.min(1,(1-a)*1.4);ctx.font=`800 ${f.big?size+4:size}px Lexend, Verdana, sans-serif`;
+    ctx.lineWidth=f.big?4:3;ctx.strokeStyle='rgba(0,0,0,.7)';ctx.strokeText(f.txt,f.x,f.y-a*(f.big?34:24));ctx.fillStyle=f.c;ctx.fillText(f.txt,f.x,f.y-a*(f.big?34:24))}
   ctx.restore()}
 const flashOn=o=>o.fl&&!CALM()&&performance.now()<o.fl;
 function draw(){
-  ctx.setTransform(dpr*SC,0,0,dpr*SC,0,0);ctx.imageSmoothingEnabled=false;
+  let sx=0,sy=0;
+  if(G&&G.shake>0&&!Kepesseg.calm()){const m=G.shakePow*Math.min(1,G.shake*5);sx=(Math.random()*2-1)*m;sy=(Math.random()*2-1)*m}
+  ctx.setTransform(dpr*SC,0,0,dpr*SC,dpr*SC*sx,dpr*SC*sy);ctx.imageSmoothingEnabled=false;
   /* romos városi út: két, képernyőn kívül egyszer megrajzolt csík görög lefelé (az út és a roncsok gyorsabban, a háztetők lassabban) */
   const sc=G?G.scroll:0;
   if(!ROAD)buildRoad();
@@ -638,7 +678,16 @@ function draw(){
   if(G.boss){const b=G.boss;K.draw(ctx,Z2,b.x,b.y+Math.sin(b.t*3)*2,90);ctx.fillStyle='#000';ctx.fillRect(40,14,LW-80,10);ctx.fillStyle='#ff4d5a';ctx.fillRect(40,14,(LW-80)*Math.max(0,b.hp/b.max),10);
     ctx.font='700 12px "Chakra Petch", sans-serif';ctx.fillStyle='#fff';ctx.textAlign='center';ctx.fillText('ÓRIÁSZOMBI',LW/2,34);ctx.textAlign='left'}
   /* bullets */
-  for(const b of G.bul){ctx.fillStyle=b.col;ctx.fillRect(b.x-1.5,b.y-5,3,b.pierce?14:8)}
+  const fever=QL>=1&&G.streak>=8;
+  for(const b of G.bul){
+    if(fever){ctx.fillStyle='rgba(255,176,48,.35)';ctx.fillRect(b.x-3.5,b.y-7,7,b.pierce?18:12)}
+    ctx.fillStyle=fever?'#fff2b2':b.col;ctx.fillRect(b.x-1.5,b.y-5,3,b.pierce?14:8);
+  }
+  if(fever){
+    ctx.save();ctx.font='800 13px "Chakra Petch", sans-serif';ctx.textAlign='right';ctx.textBaseline='top';
+    ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.7)';ctx.strokeText(`🔥 ×${G.streak}`,LW-10,G.boss?42:12);
+    ctx.fillStyle='#ffcf3f';ctx.fillText(`🔥 ×${G.streak}`,LW-10,G.boss?42:12);ctx.restore();
+  }
   drawFloats(ctx,13);
   /* squad */
   const f=formation(G.men);
@@ -655,15 +704,22 @@ function draw(){
 function overlay(h){$('#ovc').innerHTML=h;$('#ov').hidden=false;const b=$('#ovc').querySelector('.btn.hot');if(b)b.focus({preventScroll:true})}
 function closeOv(){$('#ov').hidden=true}
 function over(){
-  G.over=true;paused=true;K.bad();
-  const score=G.kills+G.wave*20,R=recOf(G.diff);const rec=score>R.best;if(rec)R.best=score;R.wave=Math.max(R.wave,G.wave);K.store.set(SK,best);
+  G.over=true;paused=true;Kepesseg.wakeLock(false);
+  const score=G.kills+G.wave*20+G.bonusPts,R=recOf(G.diff);const rec=score>R.best;if(rec)R.best=score;R.wave=Math.max(R.wave,G.wave);K.store.set(SK,best);
+  if(rec){fanfare('record');Kepesseg.haptic('reward')}else{K.bad();Kepesseg.haptic('over')}
   K.addXP(Math.round(G.kills/5)+G.gatesOK*2);
-  overlay(`<h2>ELESTETEK</h2><p class="big">${score}${rec?' · rekord':''}</p>
-    <p>Szint: <b>${diffOf(G.diff).n}</b></p><p>Hullám: <b>${G.wave}</b> · Zombi: <b>${G.kills}</b></p><p>Jó kapu: <b>${G.gatesOK}/${G.gatesN}</b> · Fegyver: <b>${K.word(WEAPONS[G.wi].w)}</b></p>
+  overlay(`<h2>ELESTETEK</h2><p class="big">${score}</p>${rec?'<span class="rec">🏆 Új rekord!</span>':''}
+    <div class="stats-grid">
+      <div class="sg"><b>${G.wave}.</b><span>Hullám</span></div>
+      <div class="sg"><b>${G.kills}</b><span>Zombi</span></div>
+      <div class="sg"><b>${G.gatesOK}/${G.gatesN}</b><span>Jó kapu</span></div>
+    </div>
+    <p>Szint: <b>${diffOf(G.diff).n}</b> · Fegyver: <b>${K.word(WEAPONS[G.wi].w)}</b></p>
     <div class="row"><button class="btn hot" id="again">Újra</button><button class="btn" id="menu">Menü</button></div>`);
   $('#again').onclick=start;$('#menu').onclick=menu;
 }
 function menu(){
+  Kepesseg.wakeLock(false);
   paused=true;if(G)G.over=true;G=null;draw();
   overlay(`<h1>HORDA</h1><p>Jönnek. Sokan. Az osztagod magától lő, te csak vezeted.</p>
    <div class="how"><span>👆</span><span>Húzd jobbra-balra, vagy nyilak.</span><span>🚪</span><span>Kapu: olvasd el, melyik oldal erősít.</span><span>📦</span><span>Láda: lődd szét, új fegyver.</span><span>🧟</span><span>Ha zombi ér el, katonát veszítesz.</span><span>🎮</span><span>Kontroller: kar balra-jobbra · Start szünet.</span></div>
@@ -682,9 +738,9 @@ function settings(){
   $('#snd').onclick=()=>{K.toggleSound();settings()};$('#bk').onclick=menu;
 }
 function pause(){
-  if(!G||G.over||paused)return;paused=true;
+  if(!G||G.over||paused)return;paused=true;Kepesseg.wakeLock(false);
   overlay(`<h2>Szünet</h2><div class="row"><button class="btn hot" id="res">Tovább</button><button class="btn" id="quit">Menü</button></div>`);
-  $('#res').onclick=()=>{closeOv();paused=false;last=performance.now()};$('#quit').onclick=menu;
+  $('#res').onclick=()=>{closeOv();paused=false;Kepesseg.wakeLock(true);last=performance.now()};$('#quit').onclick=menu;
 }
 $('#pauseBtn').onclick=pause;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
@@ -920,11 +976,16 @@ fit();menu();
     t.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:3500;background:#0b0c10;color:#fff;border:1px solid #444;border-radius:10px;padding:10px 16px;font:700 15px system-ui,sans-serif;pointer-events:none';
     t.textContent='Kontroller csatlakoztatva';document.body.appendChild(t);setTimeout(function(){t.remove()},2500);
   }
+  function releaseAll(){
+    DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
+    BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+    held.navA=false;
+  }
   function poll(){
     raf=setTimeout(poll,16); /* időzítő, nem képkocka: álló képnél is figyeli a kontrollert */
     var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
     for(var i=0;i<pads.length;i++)if(pads[i]&&pads[i].connected){gp=pads[i];break}
-    if(!gp){for(var n in held)if(held[n])held[n]=false;return}
+    if(!gp){releaseAll();return}
     note();
     var pr=function(i){var b=gp.buttons[i];return !!b&&(b.pressed||b.value>.5)};
     var ax=gp.axes[0]||0,ay=gp.axes[1]||0,dz=.25;
@@ -933,12 +994,12 @@ fit();menu();
     var d=dialog();
     if(d){
       DIRS.forEach(function(x){if(held[x[0]])set(x[0],false,x[0])});
-      BTN.forEach(function(b){if(held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
+      BTN.forEach(function(b){if(b[0]!==9&&held['b'+b[0]])set('b'+b[0],false,b[1],b[2])});
       var now=performance.now(),any=null;DIRS.forEach(function(x){if(dirOn[x[0]])any=x[0]});
       if(any&&now-lastNav>220){lastNav=now;nav(d,any)}else if(!any)lastNav=0;
       var a=pr(0);if(a&&!held.navA){var f=document.activeElement;if(f&&d.contains(f)&&f.click)f.click();else{var b=buttons(d),hot=d.querySelector('.hot:not(:disabled)');(hot&&visible(hot)?hot:b[0])&&(hot&&visible(hot)?hot:b[0]).click()}}
       held.navA=a;
-      if(pr(9)&&!held.Escape)set('Escape',true,'Escape');else if(!pr(9))set('Escape',false,'Escape');
+      set('b9',pr(9),'Escape','Escape');
       return;
     }
     held.navA=pr(0);
@@ -946,7 +1007,7 @@ fit();menu();
     BTN.forEach(function(b){set('b'+b[0],pr(b[0]),b[1],b[2])});
   }
   addEventListener('gamepadconnected',function(){if(!raf)poll()});
-  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i])any=true;if(!any){clearTimeout(raf);raf=0;for(var n in held)if(held[n]&&n.indexOf('Arrow')===0)set(n,false,n)}});
+  addEventListener('gamepaddisconnected',function(){var p=navigator.getGamepads(),any=false;for(var i=0;i<p.length;i++)if(p[i]&&p[i].connected)any=true;if(!any){clearTimeout(raf);raf=0;releaseAll()}});
   try{var p0=navigator.getGamepads();for(var i=0;i<p0.length;i++)if(p0[i]){poll();break}}catch(e){}
 })();
 /* @end gamepad */
