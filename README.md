@@ -42,6 +42,7 @@ Böngészőben futó, egyfájlos HTML játékok és Minecraft építési tervek.
 | [Kőkastély árokkal](kokastely-arokkal/) | Minecraft építési terv szintről szintre: négy bástya fa kilátóval, pártázatos fal, kapuház, favázas lakóépület, vizesárok. |
 | [Sasfészek sziklavár](sasfeszek-sziklavar/) | Minecraft építési terv: kétszintes hegyi vár sziklán, alsó kapuudvarral, felvezető lépcsővel, öregtoronnyal és palotával. |
 | [Tündérvár](tundervar/) | Minecraft építési terv: mesebeli kastély kalcitból, kerek tornyok kék kúpos süveggel és aranycsúcsokkal. |
+| [Gyémántpiramis](gyemantpiramis/) | Minecraft építési terv: üveg piramisváz tölgyfa élekkel, négy ferde lábbal, közepén üveggyémánt a medence fölött, buborékos lifttel. |
 | [Feketevár lovagerőd](feketevar-lovagerod/) | Minecraft építési terv: sötét erőd mélypalából és feketekőből, kettős falgyűrű, kovácsműhely, istálló. |
 | [Rejtekház](rejtekhaz/) | Minecraft építési terv: faház kertekkel, alatta raktár, varázslókönyvtár és ametisztbarlang. |
 | [Cölöptorony](coloptorony/) | Minecraft építési terv: egymásra rakott toronyház cölöpökön egy kis tóban, féltetővel és kéményekkel. |
