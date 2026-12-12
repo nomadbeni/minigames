@@ -4934,7 +4934,7 @@ function render(t,dt){
   // játékos
   const p=placeOn(player,S.s,S.x,0);
   const hopH=S.hop>0?Math.sin(Math.PI*(1-S.hop/.62))*.75:0;player.position.y+=hopH+(Math.abs(S.x)>1&&!S.crash?Math.sin(t*35)*.03:0);
-  let lean=-S.steer*.22;if(S.crash>0)lean=Math.min(1.35,(1.8-S.crash)*3)*(S.x>=0?-1:1);
+  let lean=S.steer*.22;   // jobbra kormányozva jobbra dől (a +z tengely körüli pozitív forgás hátulról nézve jobbra billent)if(S.crash>0)lean=Math.min(1.35,(1.8-S.crash)*3)*(S.x>=0?-1:1);
   animRider(player,S.crash>0?0:S.phase2,lean);
   player.visible=!(S.inv>0&&((t*10)|0)%2);
   // kamera
