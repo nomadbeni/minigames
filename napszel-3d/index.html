@@ -5030,7 +5030,9 @@ function frame(now){
   const t1=performance.now();render(now/1000,Math.min(dt,.05));hud(dt);
   if(TEST){PERF.n++;PERF.upd+=t1-t0;PERF.rnd+=performance.now()-t1}
 }
-const PERF={n:0,upd:0,rnd:0},SLOW={acc:0,n:0,cap:2};
+const PERF={n:0,upd:0,rnd:0},SLOW={acc:0,n:0,cap:softGL()?0:2};
+// grafikus gyorsítás nélkül (szoftveres rajzolás, pl. gyenge TV vagy virtuális gép) eleve a legkisebb szinten indul
+function softGL(){try{const g=renderer.getContext(),e=g.getExtension('WEBGL_debug_renderer_info'),r=e?String(g.getParameter(e.UNMASKED_RENDERER_WEBGL)):'';return /swiftshader|llvmpipe|software|softpipe/i.test(r)}catch(e){return false}}
 
 // ---------- ablakok ----------
 const ov=$('ov'),card=$('card');
@@ -5096,7 +5098,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();se
 addEventListener('pagehide',()=>{if(G&&G.phase==='play')save()});
 cv.addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});
 
-initTrack(4242);sndIcon();setQuality(Math.min(2,Kepesseg.quality(performance.now())));showMenu();hud(1);requestAnimationFrame(t=>{last=t;frame(t)});
+initTrack(4242);sndIcon();setQuality(Math.min(SLOW.cap,Kepesseg.quality(performance.now())));showMenu();hud(1);requestAnimationFrame(t=>{last=t;frame(t)});
 if(TEST)window.__napszel3d={get G(){return G},keys,newGame,save,loadSave,crash,hop,stageClear,spawnAnimal,newWind,toggleCruise,pose,stageStart,chunks,feats,MAXV,W,get QL(){return QL},setCam,get camMode(){return camMode},PERF,renderer}; // csak a játékteszt (tools/play_test.py) kapcsolja be
 })();
 
