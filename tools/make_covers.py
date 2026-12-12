@@ -55,6 +55,12 @@ SHOTS = {
     "cornholescore": {"poke": False, "area": "body", "align": "top",
                       "js": "document.querySelector('.top-bar').style.display = 'none'"},
     "kertvedo": {"wait": 9000},
+    "napszel-3d": {"poke": False, "clicks": ['#card button[data-act="new"]'], "area": "#cv", "wait": 4000,
+                   "js": "(() => { const N = __napszel3d, G = N.G; G.s = N.feats(1).lakes[0].s - 20; G.banner = null; G.nextAnimal = 99; G.inv = 0; "
+                         "document.getElementById('hud').style.display = 'none'; document.querySelector('.pad').style.display = 'none'; })()"},
+    "napszel": {"poke": False, "clicks": ['#card button[data-act="new"]'], "area": "#cv", "wait": 1200,
+                "js": "(() => { const N = __napszel, G = N.G; G.stage = 3; N.stageClear(); G.banner = null; G.nextAnimal = 99; G.speed = N.MAXV * .6; G.pos = N.SEG * 300; N.spawnAnimal('deer', 1, 16); G.animals.forEach(a => { a.trig = 0; a.x = .9; a.counted = true; }); "
+                      "const st = document.getElementById('stage'); st.style.flex = 'none'; st.style.height = '250px'; })()"},
     "kozapor": {"poke": False, "clicks": ['#card button[data-act="new"]'], "wait": 300,
                 "js": "(() => { const G = __kozapor.G, h = __kozapor.H, s = G.ship; G.banner = null; s.inv = 0; s.a = -1.1; "
                       "[[70, -70], [290, -40], [250, 95], [95, 85]].forEach(([x, y], i) => Object.assign(G.rocks[i], {x, y: h / 2 + y})); "

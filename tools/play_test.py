@@ -154,7 +154,9 @@ KNOWN_KEYS = ["olvaso:xp", "olvaso:mastery", "olvaso:settings", "olvaso:sound", 
               "pasziansz:save", "kigyo-save", "kigyo-best", "nyilak-save", "nyilak-prog", "pici-gyumolcsvago-save",
               "kozapor-save", "kozapor-best", "urflotta-save", "urflotta-best", "szarnycsapas-best", "duplazo-save",
               "duplazo-best", "kardvihar-save", "kardvihar-best", "bombasz-save", "bombasz-best", "bombasz-sound",
-              "szigetrepulo-save", "szigetrepulo-best", "szigetrepulo-set", "mahjong-save"]
+              "szigetrepulo-save", "szigetrepulo-best", "szigetrepulo-set", "mahjong-save",
+              "napszel-save", "napszel-best", "napszel-sound",
+              "napszel3d-save", "napszel3d-best", "napszel3d-sound", "napszel3d-set"]
 BROKEN = {
     "not JSON": '{"half":',
     "a string": '"szöveg"',
@@ -1419,6 +1421,262 @@ async def sc_island(page):
     check("Kifogyott" in await page.locator("#card h2").inner_text(), "the fuel end window says so")
 
 
+async def sc_sunwind(page):
+    T = "__napszel"
+    await page.locator('#card button[data-act="new"]').click()
+    check(await page.locator("#ov").is_hidden(), "New game closes the menu")
+    await page.wait_for_timeout(300)
+    check(await page.evaluate(f"[{T}.G.hearts, {T}.G.stage]") == [3, 1], "a new race has three hearts, stage 1")
+    # pedalling speeds up and uses energy
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.speed = {T}.MAXV * .6; G.energy = 100; }})()")
+    await hold(page, "ArrowUp", 900)
+    check(await page.evaluate(f"{T}.G.speed > {T}.MAXV * .7 && {T}.G.energy < 95"), "holding up pedals faster and uses energy")
+    # a deer right in front of the bike: a crash costs a heart
+    await page.evaluate(f"""(() => {{ const N = {T}, G = N.G; G.inv = 0; G.x = 0; G.animals = [];
+        G.animals.push({{k: 'deer', z: G.pos + N.PLZ + 40, x: 0, dir: 1, v: 0, run: true, t: 0, trig: 1, warned: true, minD: 9, gone: false, first: true}}); }})()""")
+    await wait_js(page, f"{T}.G.hearts === 2", timeout=2000)
+    await wait_js(page, f"{T}.G.crash === 0", timeout=3000)
+    check(await page.evaluate(f"{T}.G.inv") > 0, "after a crash the rider gets up and is safe for a moment")
+    # a rabbit can be hopped over
+    await page.evaluate(f"""(() => {{ const N = {T}, G = N.G; G.inv = 0; G.x = 0; G.animals = []; G.hop = 0; N.hop();
+        G.animals.push({{k: 'rabbit', z: G.pos + N.PLZ + 30, x: 0, dir: 1, v: 0, run: true, t: 0, trig: 1, warned: true, minD: 9, gone: false, first: true}}); }})()""")
+    await page.wait_for_timeout(400)
+    check(await page.evaluate(f"[{T}.G.hearts, {T}.G.crash]") == [2, 0], "hopping over a rabbit is safe")
+    # a pothole slows the bike, a bottle refills energy
+    await page.evaluate(f"""(() => {{ const N = {T}, G = N.G; G.animals = []; G.hop = 0; G.inv = 0; G.x = 0; G.speed = N.MAXV * .6; G.energy = 20;
+        const i = Math.floor((G.pos + N.PLZ) / N.SEG) + 2; N.TR.segs[i].items.push({{k: 'hole', x: 0}}); N.TR.segs[i + 6].items.push({{k: 'bottle', x: 0}}); }})()""")
+    await wait_js(page, f"{T}.G.energy > 40", timeout=3000)
+    check(await page.evaluate(f"{T}.G.hearts") == 2, "a pothole at normal speed does not cost a heart")
+    # overtaking a rider scores 50
+    s0 = await page.evaluate(f"{T}.G.overt")
+    await page.evaluate(f"(() => {{ const N = {T}, G = N.G; G.ents = [{{k: 'bike', z: G.pos + N.PLZ - 10, x: .6, tx: .6, v: N.MAXV * .3, c: 0, f: 0, passed: false}}]; G.x = 0; G.speed = N.MAXV * .7; }})()")
+    await wait_js(page, f"{T}.G.overt === {s0 + 1}", timeout=2000)
+    # reaching the checkpoint: next stage, more time
+    t0 = await page.evaluate(f"{T}.G.time")
+    await page.evaluate(f"(() => {{ const N = {T}, G = N.G; G.ents = []; G.pos = N.TR.finish * N.SEG - N.PLZ - 30; G.speed = N.MAXV * .6; }})()")
+    await wait_js(page, f"{T}.G.stage === 2", timeout=2000)
+    check(await page.evaluate(f"{T}.G.time") > t0 + 40, "the checkpoint adds time")
+    # reload during the race: the save comes back
+    await page.evaluate(f"{T}.G.pos = 30000")
+    await page.locator("#pauseBtn").click()              # the pause saves and stops the clock
+    want = await page.evaluate(f"[{T}.G.stage, {T}.G.hearts, {T}.G.score]")
+    await page.reload()
+    check(await page.locator('#card button[data-act="cont"]').count() == 1, "the menu offers Continue")
+    await page.locator('#card button[data-act="cont"]').click()
+    got = await page.evaluate(f"[{T}.G.stage, {T}.G.hearts, {T}.G.score]")
+    check(got == want, f"the save is restored: {got} != {want}")
+    check(abs(await page.evaluate(f"{T}.G.pos") - 30000) < 8000, "the position is restored")
+    # a broken save starts a new game
+    await page.locator("#pauseBtn").click()
+    await page.evaluate("localStorage.setItem('napszel-save', '{\"v\":1,\"seed\":\"x\",\"stage\":-3}')")
+    await page.reload()
+    check(await page.locator('#card button[data-act="cont"]').count() == 0, "a broken save offers no Continue")
+    await page.locator('#card button[data-act="new"]').click()
+    check(await page.evaluate(f"[{T}.G.score < 20, {T}.G.hearts, {T}.G.stage]") == [True, 3, 1], "a broken save starts a new game")
+    # the last heart: game over, record saved, New game starts from zero
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.score = 777; G.hearts = 1; G.inv = 0; {T}.crash('teszt'); }})()")
+    await wait_js(page, f"{T}.G.over === true", timeout=3000)
+    await page.locator("#ov").wait_for(state="visible", timeout=2000)
+    check(await page.evaluate("localStorage.getItem('napszel-save')") is None, "the save is cleared at game over")
+    check(json.loads(await page.evaluate("localStorage.getItem('napszel-best')"))["score"] >= 777, "the record is saved")
+    await page.locator('#card button[data-act="new"]').click()
+    check(await page.locator("#ov").is_hidden(), "New game closes the end window")
+    check(await page.evaluate(f"[{T}.G.hearts, {T}.G.stage, {T}.G.over]") == [3, 1, False], "a new game starts from zero")
+    # running out of time also ends the race
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.time = .05; G.inv = 99; }})()")
+    await wait_js(page, f"{T}.G.over === true", timeout=2000)
+    await page.locator("#ov").wait_for(state="visible", timeout=2000)
+    check("idő" in await page.locator("#card h2").inner_text(), "the time-out end window says so")
+
+
+async def sc_sunwind_touch(page):
+    T = "__napszel"
+    await page.locator('#card button[data-act="new"]').click()
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.inv = 99; G.x = 0; G.speed = {T}.MAXV * .5; G.nextAnimal = 99; }})()")
+    box = await page.locator("#stage").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] * .7
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + box["width"] * 0.3, y, steps=3)
+    await page.wait_for_timeout(400)
+    check(await page.evaluate(f"{T}.G.x") > 0.2, "dragging right steers right")
+    await page.mouse.up()
+    await page.mouse.click(x, y)
+    check(await page.evaluate(f"{T}.G.hop") > 0, "a tap on the road hops")
+
+
+async def sc_sunwind_gamepad(page):
+    T = "__napszel"
+    await page.add_init_script(PAD)
+    await page.reload()
+    await page.evaluate("dispatchEvent(new Event('gamepadconnected'))")
+    await page.wait_for_timeout(200)
+    await pad(page, 0)                                   # A in the menu presses the highlighted button
+    check(await page.locator("#ov").is_hidden(), "the A button starts the race from the menu")
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.inv = 99; G.x = 0; G.speed = {T}.MAXV * .6; G.nextAnimal = 99; G.energy = 100; }})()")
+    await pad(page, 15, 500)                             # d-pad right steers
+    check(await page.evaluate(f"{T}.G.x") > 0.1, "the d-pad steers")
+    await pad(page, 0, 700)                              # A pedals
+    check(await page.evaluate(f"{T}.G.energy") < 100, "the A button pedals")
+    await pad(page, 1, 60)                               # B hops
+    check(await page.evaluate(f"{T}.G.hop") > 0, "the B button hops")
+    await pad(page, 9)                                   # Start pauses
+    check(await page.evaluate(f"{T}.G.phase") == "pause", "Start pauses")
+
+
+async def sc_sunwind_tv(page):
+    """The keys the Android TV wrapper sends: Enter pedals, Escape pauses; a wide screen has no rotate hint."""
+    T = "__napszel"
+    await page.set_viewport_size({"width": 1280, "height": 720})
+    await page.locator('#card button[data-act="new"]').click()
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.inv = 99; G.energy = 100; G.nextAnimal = 99; }})()")
+    await hold(page, "Enter", 600)
+    check(await page.evaluate(f"{T}.G.energy") < 100, "Enter pedals")
+    await page.keyboard.press("Escape")
+    check(await page.evaluate(f"{T}.G.phase") == "pause", "Escape pauses")
+    check(await page.locator(".rotate-hint").count() == 0, "no rotate hint: the game works in both orientations")
+    w = await page.evaluate("document.getElementById('cv').getBoundingClientRect().width")
+    check(w > 1100, f"the road fills a wide screen: {w}")
+
+
+async def sc_sunwind3d(page):
+    T = "__napszel3d"
+    await page.locator('#card button[data-act="new"]').click()
+    check(await page.locator("#ov").is_hidden(), "New game closes the menu")
+    await page.wait_for_timeout(500)
+    check(await page.evaluate(f"[{T}.G.hearts, {T}.G.stage]") == [3, 1], "a new race has three hearts, stage 1")
+    check(await page.evaluate(f"{T}.chunks.size") >= 4, "the 3D landscape is built around the rider")
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.v = {T}.MAXV * .6; G.energy = 100; G.nextAnimal = 99; G.items = []; G.ents = []; }})()")
+    await hold(page, "ArrowUp", 2000)
+    check(await page.evaluate(f"{T}.G.v > {T}.MAXV * .66 && {T}.G.energy < 95"), "holding up pedals faster and uses energy")
+    # a deer right in front of the bike: a crash costs a heart
+    await page.evaluate(f"""(() => {{ const G = {T}.G; G.inv = 0; G.x = 0; G.animals = [];
+        G.animals.push({{k: 'deer', s: G.s + .3, x: 0, dir: 1, v: 0, run: true, t: 0, trig: 1, warned: true, minD: 9, gone: false, first: true}}); }})()""")
+    await wait_js(page, f"{T}.G.hearts === 2", timeout=8000)
+    await wait_js(page, f"{T}.G.crash === 0", timeout=8000)
+    check(await page.evaluate(f"{T}.G.inv") > 0, "after a crash the rider gets up and is safe for a moment")
+    # a rabbit can be hopped over
+    await page.evaluate(f"""(() => {{ const N = {T}, G = N.G; G.inv = 0; G.x = 0; G.animals = []; G.hop = 0; G.v = N.MAXV * .6; N.hop();
+        G.animals.push({{k: 'rabbit', s: G.s + .5, x: 0, dir: 1, v: 0, run: true, t: 0, trig: 1, warned: true, minD: 9, gone: false, first: true}}); }})()""")
+    await page.wait_for_timeout(500)
+    check(await page.evaluate(f"[{T}.G.hearts, {T}.G.crash]") == [2, 0], "hopping over a rabbit is safe")
+    # a pothole slows the bike, a bottle refills energy
+    await page.evaluate(f"""(() => {{ const N = {T}, G = N.G; G.animals = []; G.hop = 0; G.inv = 0; G.x = 0; G.v = N.MAXV * .6; G.energy = 20;
+        G.items.push({{k: 'hole', s: G.s + 1.5, x: 0}}, {{k: 'bottle', s: G.s + 5, x: 0}}); G.items.sort((a, b) => a.s - b.s); }})()""")
+    await wait_js(page, f"{T}.G.energy > 40", timeout=8000)
+    check(await page.evaluate(f"{T}.G.hearts") == 2, "a pothole at normal speed does not cost a heart")
+    # overtaking a rider scores 50, cruise control holds the speed
+    o0 = await page.evaluate(f"{T}.G.overt")
+    await page.evaluate(f"(() => {{ const N = {T}, G = N.G; G.ents = [{{k: 'bike', s: G.s - .2, x: .6, tx: .6, v: N.MAXV * .3, f: 0, passed: false}}]; G.x = 0; G.v = N.MAXV * .7; }})()")
+    await wait_js(page, f"{T}.G.overt === {o0 + 1}", timeout=8000)
+    await page.keyboard.press("j")
+    check(await page.evaluate(f"{T}.G.cruise") > 0, "J turns on cruise control")
+    await page.keyboard.press("j")
+    check(await page.evaluate(f"{T}.G.cruise") == 0, "J turns it off again")
+    await page.keyboard.press("c")
+    check(await page.evaluate(f"{T}.camMode") == 1, "C changes the camera")
+    # reaching the checkpoint: next stage, more time, the landscape keeps going
+    t0 = await page.evaluate(f"{T}.G.time")
+    await page.evaluate(f"(() => {{ const N = {T}, G = N.G; G.ents = []; G.s = N.stageStart(2) - 1.5; G.v = N.MAXV * .6; }})()")
+    await wait_js(page, f"{T}.G.stage === 2", timeout=8000)
+    check(await page.evaluate(f"{T}.G.time") > t0 + 40, "the checkpoint adds time")
+    # reload during the race: the save comes back
+    await page.evaluate(f"{T}.G.s = {T}.stageStart(2) + 200")
+    await page.locator("#pauseBtn").click()              # the pause saves and stops the clock
+    want = await page.evaluate(f"[{T}.G.stage, {T}.G.hearts, {T}.G.score]")
+    await page.reload()
+    check(await page.locator('#card button[data-act="cont"]').count() == 1, "the menu offers Continue")
+    await page.locator('#card button[data-act="cont"]').click()
+    got = await page.evaluate(f"[{T}.G.stage, {T}.G.hearts, {T}.G.score]")
+    check(got == want, f"the save is restored: {got} != {want}")
+    check(await page.evaluate(f"Math.abs({T}.G.s - ({T}.stageStart(2) + 200)) < 30"), "the position is restored")
+    check(await page.evaluate(f"{T}.camMode") == 1, "the camera choice is remembered")
+    # a broken save starts a new game
+    await page.locator("#pauseBtn").click()
+    await page.evaluate("localStorage.setItem('napszel3d-save', '{\"v\":1,\"seed\":\"x\",\"stage\":-3}')")
+    await page.reload()
+    check(await page.locator('#card button[data-act="cont"]').count() == 0, "a broken save offers no Continue")
+    await page.locator('#card button[data-act="new"]').click()
+    check(await page.evaluate(f"[{T}.G.score < 30, {T}.G.hearts, {T}.G.stage]") == [True, 3, 1], "a broken save starts a new game")
+    # the last heart: game over, record saved, New game starts from zero
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.score = 777; G.hearts = 1; G.inv = 0; {T}.crash('teszt'); }})()")
+    await wait_js(page, f"{T}.G.over === true", timeout=8000)
+    await page.locator("#ov").wait_for(state="visible", timeout=8000)
+    check(await page.evaluate("localStorage.getItem('napszel3d-save')") is None, "the save is cleared at game over")
+    check(json.loads(await page.evaluate("localStorage.getItem('napszel3d-best')"))["score"] >= 777, "the record is saved")
+    await page.locator('#card button[data-act="new"]').click()
+    check(await page.locator("#ov").is_hidden(), "New game closes the end window")
+    check(await page.evaluate(f"[{T}.G.hearts, {T}.G.stage, {T}.G.over]") == [3, 1, False], "a new game starts from zero")
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.time = .05; G.inv = 99; }})()")
+    await wait_js(page, f"{T}.G.over === true", timeout=8000)
+    await page.locator("#ov").wait_for(state="visible", timeout=8000)
+    check("idő" in await page.locator("#card h2").inner_text(), "the time-out end window says so")
+
+
+async def sc_sunwind3d_touch(page):
+    T = "__napszel3d"
+    await page.locator('#card button[data-act="new"]').click()
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.inv = 99; G.x = 0; G.v = {T}.MAXV * .5; G.nextAnimal = 99; }})()")
+    box = await page.locator("#cv").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] * .5
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + box["width"] * 0.3, y, steps=3)
+    await page.wait_for_timeout(1500)
+    check(await page.evaluate(f"{T}.G.x") > 0.2, "dragging right steers right")
+    await page.mouse.up()
+    await page.mouse.click(x, y)
+    check(await page.evaluate(f"{T}.G.hop") > 0, "a click on the picture hops")
+
+
+async def sc_sunwind3d_gamepad(page):
+    T = "__napszel3d"
+    await page.add_init_script(PAD)
+    await page.reload()
+    await page.evaluate("dispatchEvent(new Event('gamepadconnected'))")
+    await page.wait_for_timeout(200)
+    await pad(page, 0, 500)
+    check(await page.locator("#ov").is_hidden(), "the A button starts the race from the menu")
+    await wait_js(page, f"{T}.chunks.size >= 4", timeout=8000)
+    await page.wait_for_timeout(800)
+    await page.evaluate(f"""(() => {{ const G = {T}.G; G.inv = 99; G.x = 0; G.v = {T}.MAXV * .6; G.nextAnimal = 99; G.energy = 100; G.items = []; G.ents = [];
+        Object.assign(G.wind, {{al: 0, sd: 0, tal: 0, tsd: 0, t: 99}}); }})()""")
+    await pad(page, 15, 1200)
+    check(await page.evaluate(f"{T}.G.x") > 0.1, "the d-pad steers")
+    await pad(page, 0, 1200)
+    check(await page.evaluate(f"{T}.G.energy") < 100, "the A button pedals")
+    await pad(page, 1, 300)
+    check(await page.evaluate(f"{T}.G.hops || 0") >= 1, "the B button hops")
+    await pad(page, 2, 400)
+    check(await page.evaluate(f"{T}.G.cruise") > 0, "the X button turns on cruise control")
+    await pad(page, 9, 400)
+    check(await page.evaluate(f"{T}.G.phase") == "pause", "Start pauses")
+
+
+async def sc_sunwind3d_tv(page):
+    """The keys the Android TV wrapper sends (Enter pedals, Escape pauses) and a wide screen."""
+    T = "__napszel3d"
+    await page.set_viewport_size({"width": 1280, "height": 720})
+    await page.locator('#card button[data-act="new"]').click()
+    await page.evaluate(f"(() => {{ const G = {T}.G; G.inv = 99; G.energy = 100; G.nextAnimal = 99; }})()")
+    await hold(page, "Enter", 1500)
+    check(await page.evaluate(f"{T}.G.energy") < 100, "Enter pedals")
+    await page.keyboard.press("Escape")
+    check(await page.evaluate(f"{T}.G.phase") == "pause", "Escape pauses")
+    check(await page.locator(".rotate-hint").count() == 0, "no rotate hint: the game works in both orientations")
+    w = await page.evaluate("document.getElementById('cv').getBoundingClientRect().width")
+    check(w >= 1280, f"the 3D picture fills the screen: {w}")
+
+
+async def sc_sunwind3d_nogl(page):
+    """Without WebGL the page says so and links the 2D game instead of breaking."""
+    await page.add_init_script("HTMLCanvasElement.prototype.getContext = function() { return null; };")
+    await page.reload()
+    await page.wait_for_timeout(300)
+    check(await page.locator("#nogl").is_visible(), "the no-3D notice shows")
+    check(await page.locator('#nogl a[href="../napszel/"]').count() == 1, "it links the 2D Napszél")
+
+
 async def sc_island_touch(page):
     T = "__szigetrepulo"
     await page.locator('#card button[data-act="new"]').click()
@@ -2028,6 +2286,17 @@ SCENARIOS = [
     ("kardvihar", "Blade Storm: a hit rumbles the controller, the switch turns it off and is remembered", sc_blade_haptics, None),
     ("szigetrepulo", "Island Flyer: a ring, a roll bonus, a crash, reload, broken save, game over, New game, out of fuel", sc_island, None),
     ("szigetrepulo", "Island Flyer: the mouse steers, holding it boosts, a click rolls, K changes the view", sc_island_touch, None),
+    ("napszel", "Sunwind: pedal, deer crash, rabbit hop, pothole, bottle, overtake, checkpoint, reload, broken save, game over, time out", sc_sunwind, None),
+    ("napszel", "Sunwind: dragging on the road steers, a tap hops", sc_sunwind_touch, None),
+    ("napszel", "Sunwind: a game controller starts, steers, pedals, hops and pauses", sc_sunwind_gamepad, None),
+    ("napszel", "Sunwind: TV keys (Enter pedals, Escape pauses) on a wide screen", sc_sunwind_tv, None),
+    ("napszel", "Sunwind, fewest effects (adaptive quality 0): the same play-through passes", low_quality(sc_sunwind), None),
+    ("napszel-3d", "Sunwind 3D: pedal, deer crash, rabbit hop, pothole, bottle, overtake, cruise, camera, checkpoint, reload, broken save, game over, time out", sc_sunwind3d, None),
+    ("napszel-3d", "Sunwind 3D: dragging on the picture steers, a click hops", sc_sunwind3d_touch, None),
+    ("napszel-3d", "Sunwind 3D: a game controller starts, steers, pedals, hops, cruises and pauses", sc_sunwind3d_gamepad, None),
+    ("napszel-3d", "Sunwind 3D: TV keys (Enter pedals, Escape pauses) on a wide screen", sc_sunwind3d_tv, None),
+    ("napszel-3d", "Sunwind 3D: without WebGL a notice links the 2D game", sc_sunwind3d_nogl, None),
+    ("napszel-3d", "Sunwind 3D, fewest effects (adaptive quality 0): the same play-through passes", low_quality(sc_sunwind3d), None),
     ("bombasz", "Bomb Maze: a bomb burns a crate and a monster, costs a life, reload, pause, one press one square, exit, game over, New game", sc_bomber, None),
     ("bombasz", "Bomb Maze: 600 generated levels pass the check", sc_bomber_levels, None),
     ("bombasz", "Bomb Maze: a game controller starts, walks, drops a bomb and pauses", sc_bomber_gamepad, None),
@@ -2742,6 +3011,15 @@ async def perf_rocks(page):
     await page.evaluate("__kozapor.startWave(8)")            # the most rocks a wave can have
 
 
+
+async def perf_sunwind3d(page):
+    await page.locator('#card button[data-act="new"]').click()
+    await page.evaluate("(() => { const N = __napszel3d, G = N.G; G.s = N.feats(1).lakes[0].s - 60; })()")   # lake, sunflowers, fence
+
+async def perf_sunwind(page):
+    await page.locator('#card button[data-act="new"]').click()
+    await page.evaluate("(() => { const N = __napszel, G = N.G; G.stage = 3; N.stageClear(); })()")   # stage 4: sea, most riders and tractors
+
 # game, name, start, what keeps the round going for the whole measurement (run every half second), keys pressed
 PERF_GAMES = [
     ("kardvihar", "Blade Storm", perf_blade, "__kardvihar.G.pl.inv = 99", ["ArrowRight", "ArrowLeft"]),
@@ -2750,6 +3028,8 @@ PERF_GAMES = [
      "(() => { const G = __szigetrepulo.G; G.inv = 99; G.fuel = 80; if (G.alt < 80) G.alt = 140; })()", ["ArrowLeft"]),
     ("flipper", "Pinball", perf_pinball, "__flipper.G.balls = 3", ["Space"]),
     ("kozapor", "Rock Storm", perf_rocks, "__kozapor.G.ship.inv = 99", ["Space", "ArrowLeft"]),
+    ("napszel-3d", "Sunwind 3D", perf_sunwind3d, "(() => { const G = __napszel3d.G; G.inv = 99; G.time = 99; G.hearts = 3; })()", ["ArrowUp", "ArrowLeft"]),
+    ("napszel", "Sunwind", perf_sunwind, "(() => { const G = __napszel.G; G.inv = 99; G.time = 99; G.hearts = 3; })()", ["ArrowUp", "ArrowLeft"]),
 ]
 
 

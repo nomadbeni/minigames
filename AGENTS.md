@@ -99,5 +99,21 @@ Ezen felül:
 - Ne fésüld össze a Dependabot PR-jét úgy, ahogy van (angol commit üzenet, nincs MI-jelölő). Vedd át a frissítést egy saját, magyar commitba: olvasd el a főverziók változásnaplóját, a commit-azonosítót és a verziót megjegyzésben írd be, a Dependabot PR-t pedig zárd le a saját PR-ed linkjével.
 - Ne írd át a git előzményeket, és ne force pusholj, hacsak a tulajdonos kifejezetten nem kéri.
 - Ne kapcsold ki és ne gyengítsd a `tools/build_site.py` ellenőrzéseit azért, hogy átmenjen a build. Javítsd a játékot.
-- Ne tegyél be build-lépést, csomagkezelőt vagy keretrendszert. Minden játék egy önálló HTML fájl marad.
+- Ne tegyél be build-lépést, csomagkezelőt vagy keretrendszert. Minden játék egy önálló HTML fájl marad. Egyetlen, a tulajdonos által engedélyezett kivétel van, lásd lent: „Beágyazott könyvtár”.
 - Ne módosíts más játékot, mint amit kértek. Kivétel, ha az ellenőrzés hibát talál benne: akkor javítsd, és írd bele a commit üzenetbe.
+
+## Beágyazott könyvtár (a tulajdonos kivétele)
+
+A **Napszél 3D** (`napszel-3d/`) valódi 3D-hez a Three.js-t használja. A tulajdonos ezt az egy kivételt engedte meg; más játékba ne tegyél könyvtárat.
+
+- A könyvtár a játék HTML fájljába van beágyazva (nincs `<script src>`, nincs build-lépés a közzétételben), és csak azokat a részeket tartalmazza, amelyeket a játék használ (tree-shaking). Hálózati betöltőt (`FileLoader`, `ImageLoader` stb.) nem tartalmaz, a `--check` szabályai rá is érvényesek.
+- Licenc: MIT, a teljes szöveg a játék mellett: `napszel-3d/LICENSE-three.txt`. A beágyazott blokk előtti megjegyzés megadja a forrást és a verziót (npm `three@0.170.0`).
+- A játék kódja a könyvtárat `window.THREE` néven, `T.` előtaggal használja. Ha új Three.js osztályt használsz, a blokkot újra kell gyártani, a tárolón kívül, egy üres munkamappában:
+  ```bash
+  npm i three@0.170.0 esbuild@0.24
+  # a játék szkriptjéből (a THREE blokk utáni <script>) kigyűjtött T.Osztály nevek:
+  echo "export {ACESFilmicToneMapping, BackSide, ...} from 'three';" > entry.js
+  npx esbuild entry.js --bundle --minify --format=iife --global-name=THREE --target=chrome80 --outfile=three-sub.js
+  ```
+  Utána a `three-sub.js`-ből vedd ki a `window.__THREE__` jelölőt beállító részt (`typeof window<"u"&&(window.__THREE__?…:window.__THREE__=…);`), mert a játékteszt nem enged `__` kezdetű globálist, és cseréld le vele a régi blokkot. Ellenőrizd, hogy a `--check` a blokkra sem talál tiltott mintát.
+- Ahol nincs WebGL, a játék ezt kiírja, és a 2D-s Napszélre (`napszel/`) mutat; ezt a játékteszt is ellenőrzi.
