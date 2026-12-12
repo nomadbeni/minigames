@@ -971,10 +971,11 @@ function render(t,dt){
 }
 function frame(now){
   requestAnimationFrame(frame);
-  let dt=(now-last)/1000;last=now;if(!(dt>0))dt=0;dt=Math.min(dt,.05);
+  let dt=(now-last)/1000;last=now;if(!(dt>0))dt=0;dt=Math.min(dt,.25);
   const q=Kepesseg.quality(now);if(q!==QL){QL=q;fit()}
-  if(G&&G.phase==='play'){update(dt);setWind(Math.min(.05,.012+G.speed/MAXV*.03+Math.abs(G.wind.al)*.012))}
-  render(now/1000,dt);
+  // lassú gépen (pl. TV) több kis lépésben számol, így a játék ideje akkor is pontos
+  if(G&&G.phase==='play'){for(let a=dt;a>1e-4&&G.phase==='play';a-=.05)update(Math.min(.05,a));if(G.phase==='play')setWind(Math.min(.05,.012+G.speed/MAXV*.03+Math.abs(G.wind.al)*.012))}
+  render(now/1000,Math.min(dt,.05));
 }
 
 // ---------- ablakok ----------
