@@ -41,6 +41,7 @@ Böngészőben futó, egyfájlos HTML játékok és Minecraft építési tervek.
 | [Horda](horda/) | Zombihorda-túlélő álló telefonra: az osztag magától lő, te vezeted. A kapuknál el kell olvasni, melyik oldal erősít, fegyverládák, óriászombi minden ötödik hullámban, öt nehézségi szint (Alap, Közepes, Nehéz, Nagyon nehéz, Ultra). Reklám nélkül. |
 | [Csapda](csapda/) | Gonosz platformjáték 12 pályával: el kell jutni az ajtóig, de leszakad a padló, kibújik a tüske, leesik a plafon, és az ajtó is elszalad. A pálya tábláján ott a tipp. |
 | [Hegyormi vár](hegyormi-var/) | Minecraft építési terv szintről szintre: havas hegyre épített vár bástyás terasszal, díszlépcsővel, falhidakkal és romos csúcsvárral. Szintenkénti felülnézet, forgatható 3D előnézet, anyaglista. |
+| [Rézsisakos fellegvár](rezsisakos-fellegvar/) | Minecraft építési terv szintről szintre, nagy építkezés: hegyre épített gótikus fellegvár rézsisakos tornyokkal, oromfalas nagyteremmel, 130 blokk magas főtoronnyal, vörös díszlépcsőkkel és íves falhidakkal. Szintenkénti felülnézet, forgatható 3D előnézet, anyaglista. |
 | [Kőkastély árokkal](kokastely-arokkal/) | Minecraft építési terv szintről szintre: négy bástya fa kilátóval, pártázatos fal, kapuház, favázas lakóépület, vizesárok. |
 | [Sasfészek sziklavár](sasfeszek-sziklavar/) | Minecraft építési terv: kétszintes hegyi vár sziklán, alsó kapuudvarral, felvezető lépcsővel, öregtoronnyal és palotával. |
 | [Tündérvár](tundervar/) | Minecraft építési terv: mesebeli kastély kalcitból, kerek tornyok kék kúpos süveggel és aranycsúcsokkal. |

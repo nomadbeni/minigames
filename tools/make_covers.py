@@ -83,7 +83,7 @@ SHOTS = {
                            "T.K.boost = 1; })()"},
     "mahjong": {"poke": False, "clicks": ['[data-m="c"]', '[data-l="piramis"]'], "area": "#board", "wait": 600},
     "pasziansz": {"poke": False, "clicks": ['[data-v="k1"]'], "area": "#board", "align": "top", "wait": 2500},
-    **{g: PLAN for g in ["coloptorony", "feketevar-lovagerod", "hegyormi-var", "kokastely-arokkal", "rejtekhaz",
+    **{g: PLAN for g in ["coloptorony", "feketevar-lovagerod", "hegyormi-var", "kokastely-arokkal", "rejtekhaz", "rezsisakos-fellegvar",
                          "sasfeszek-sziklavar", "tundervar", "gyemantpiramis"]},
 }
 
